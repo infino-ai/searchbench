@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The engine is the `infino` Python package (an embedded engine: the worker started by ./start
+# runs it in-process). Pinned with hashes in requirements.txt.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+if [[ -z "${INFINO_PYTHON:-}" ]]; then
+    [[ -x "$HERE/.venv/bin/python" ]] || "${SEARCHBENCH_PYTHON:-python3}" -m venv "$HERE/.venv"
+    "$HERE/.venv/bin/python" -m pip install --require-hashes -r "$HERE/requirements.txt"
+fi
+PYTHON="${INFINO_PYTHON:-$HERE/.venv/bin/python}"
+"$PYTHON" -c 'import infino, pyarrow; assert infino.__version__ == "0.13.5", "expected infino 0.13.5 (requirements.txt)"'
+# A local table is rebuilt by ./load; drop a stale one so --index starts clean.
+if [[ -z "${INFINO_URI:-}" ]]; then rm -rf "$HERE/.data"; fi
