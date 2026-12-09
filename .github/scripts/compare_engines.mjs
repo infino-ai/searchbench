@@ -8,13 +8,12 @@
 // gives each query's text and answer: the count itself for a count query (one integer), else the
 // number of rows returned.
 //
-// Ranking is the results page's: the geometric mean of (10 ms + engine) / (10 ms + fastest) over the
-// queries both engines answered without a timeout (frontend/common_geomean.mjs). Per-query and
-// per-shape ratios are engine / baseline with the same 10 ms smoothing: above ×1 the engine is
-// slower. Hot = the fastest of tries 2..n, cold = try 1.
+// The baseline (the second results file) is ×1.00. Every ratio is engine / baseline with 10 ms
+// smoothing, (10 ms + engine) / (10 ms + baseline), the results page's per-query ratio: below ×1 the
+// engine is faster, above ×1 slower. The headline is the geometric mean of the per-query ratios over
+// the queries both answered without a timeout. Hot = the fastest of tries 2..n, cold = try 1.
 
 import { readFileSync, existsSync } from 'node:fs';
-import { commonGeomean } from '../../frontend/common_geomean.mjs';
 
 const paths = process.argv.slice(2);
 if (paths.length !== 2) {
@@ -43,7 +42,8 @@ function load(path) {
       answers.set(id, taskOf.get(id) === 'count' && /^\d+$/.test(body) ? body : m[2]);
     }
   }
-  return { system: r.system, label: r.system.replace(/ \(.*\)$/, ''), raw: r, ids, tags: r.query_tags, tries, answers, texts, outcomes };
+  const s3 = new Map(ids.map((id, i) => [id, (r.s3 || [])[i] || null]));
+  return { system: r.system, label: r.system.replace(/ \(.*\)$/, ''), raw: r, ids, tags: r.query_tags, tries, answers, texts, outcomes, s3 };
 }
 
 const engines = paths.map(load);
@@ -57,6 +57,16 @@ const hot = (e, id) => {
   return vs.length ? Math.min(...vs) : null;
 };
 const isTimeout = v => v >= cap;
+// Object-store [gets, bytes] of a try, when the adapter reports them (driver's s3[]). Hot = try 2,
+// as the published run set counts it.
+const s3Of = (e, id, t) => {
+  const v = (e.s3.get(id) || [])[t];
+  return Array.isArray(v) ? v : null;
+};
+const hotGets = (e, id) => s3Of(e, id, 1)?.[0] ?? null;
+const hotBytes = (e, id) => s3Of(e, id, 1)?.[1] ?? null;
+const fmtN = v => (v === null || v === undefined ? '—' : String(v));
+const fmtMiB = v => (v === null || v === undefined ? '—' : `${(v / 2 ** 20).toFixed(1)}`);
 const ok = v => v !== null && !isTimeout(v);
 const ratio = (f, id) => {
   const x = f(eng, id), y = f(base, id);
@@ -80,8 +90,13 @@ const code = (s, n = 140) => {
 };
 
 const out = [];
-const gHot = commonGeomean(engines, ids, hot, isTimeout);
-const gCold = commonGeomean(engines, ids, cold, isTimeout);
+// Engine / baseline over the queries both answered (no timeout).
+const relative = f => {
+  const rs = ids.map(id => ratio(f, id)).filter(v => v !== null);
+  return { value: geomean(rs), common: rs.length };
+};
+const rHot = relative(hot), rCold = relative(cold);
+const relOf = (e, r) => (e === base ? 1 : r.value);
 const answered = e => ids.filter(id => ok(hot(e, id))).length;
 // Median of cold - hot over answered queries: a large, uniform value is a fixed per-restart cost
 // (process start, table open, metadata), not search work.
@@ -92,15 +107,23 @@ const coldPenalty = e => {
 
 out.push(`### ${eng.label} vs ${base.label} — ${eng.raw.dataset}`);
 out.push('');
-out.push(`Geomean: ratio to the faster engine on each query, 10 ms smoothing, over the queries both answered ` +
-  `(hot ${gHot.common} of ${gHot.total}, cold ${gCold.common} of ${gCold.total}). ×1.00 is best.`);
+out.push(`${base.label} = ×1.00. ${eng.label}'s time relative to it: the geometric mean of ${eng.label} / ${base.label} per query, ` +
+  `10 ms smoothing, over the queries both answered (hot ${rHot.common}, cold ${rCold.common} of ${ids.length}). ` +
+  `Below ×1 ${eng.label} is faster.`);
 out.push('');
-out.push('| engine | version | geomean hot | geomean cold | median cold − hot | answered | load | data size |');
-out.push('|---|---|---|---|---|---|---|---|');
+// Hot GETs and MiB summed over the queries both engines answered with a hot count.
+const s3Common = ids.filter(id => engines.every(e => ok(hot(e, id)) && hotGets(e, id) !== null));
+const sumOf = (e, f) => (s3Common.length ? s3Common.reduce((a, id) => a + f(e, id), 0) : null);
+out.push('| engine | version | hot vs baseline | cold vs baseline | median cold − hot | hot GETs | hot MiB | answered | load | data size |');
+out.push('|---|---|---|---|---|---|---|---|---|---|');
 for (const e of engines) {
-  out.push(`| ${cell(e.system)} | ${cell(e.raw.version ?? '—')} | ${fmtX(gHot.get(e.system))} | ${fmtX(gCold.get(e.system))} | ${fmtS(coldPenalty(e))} | ` +
+  out.push(`| ${cell(e.system)} | ${cell(e.raw.version ?? '—')} | ${fmtX(relOf(e, rHot))} | ${fmtX(relOf(e, rCold))} | ${fmtS(coldPenalty(e))} | ${fmtN(sumOf(e, hotGets))} | ${fmtMiB(sumOf(e, hotBytes))} | ` +
     `${answered(e)} / ${ids.length} | ${fmtLoad(e.raw.load_time)} | ${fmtBytes(e.raw.data_size)} |`);
 }
+out.push('');
+out.push(s3Common.length
+  ? `Hot GETs and MiB: try 2's object-store requests and bytes, summed over the ${s3Common.length} queries both engines answered and reported.`
+  : 'Object-store requests: not reported by both engines.');
 out.push('');
 
 // Answers.
@@ -151,10 +174,10 @@ out.push(`#### Where ${eng.label} is slowest (hot)`);
 out.push('');
 out.push(`The ${Math.min(SLOWEST, ranked.length)} queries with the highest hot ratio.`);
 out.push('');
-out.push(`| query | shape | ${eng.label} hot | ${base.label} hot | hot ratio | ${eng.label} cold | ${base.label} cold | cold ratio | ${eng.label} query |`);
-out.push('|---|---|---|---|---|---|---|---|---|');
+out.push(`| query | shape | ${eng.label} hot | ${base.label} hot | hot ratio | hot GETs | hot MiB | ${eng.label} cold | ${base.label} cold | cold ratio | ${eng.label} query |`);
+out.push('|---|---|---|---|---|---|---|---|---|---|---|');
 for (const r of ranked.slice(0, SLOWEST)) {
-  out.push(`| ${r.id} | ${shapeOf(r.id)} | ${fmtS(hot(eng, r.id))} | ${fmtS(hot(base, r.id))} | ${fmtX(r.h)} | ` +
+  out.push(`| ${r.id} | ${shapeOf(r.id)} | ${fmtS(hot(eng, r.id))} | ${fmtS(hot(base, r.id))} | ${fmtX(r.h)} | ${fmtN(hotGets(eng, r.id))} / ${fmtN(hotGets(base, r.id))} | ${fmtMiB(hotBytes(eng, r.id))} / ${fmtMiB(hotBytes(base, r.id))} | ` +
     `${fmtS(cold(eng, r.id))} | ${fmtS(cold(base, r.id))} | ${fmtX(r.c)} | ${code(eng.texts.get(r.id))} |`);
 }
 out.push('');
@@ -206,12 +229,13 @@ out.push('');
 // Every query.
 out.push('<details><summary>Per-query times and answers</summary>');
 out.push('');
-out.push(`| query | shape | ${eng.label} hot | ${eng.label} cold | ${base.label} hot | ${base.label} cold | hot ratio | cold ratio | answers |`);
-out.push('|---|---|---|---|---|---|---|---|---|');
+out.push(`| query | shape | ${eng.label} hot | ${eng.label} cold | ${base.label} hot | ${base.label} cold | hot ratio | cold ratio | hot GETs | hot MiB | answers |`);
+out.push('|---|---|---|---|---|---|---|---|---|---|---|');
 for (const id of ids) {
   const ans = [eng, base].map(e => (ok(hot(e, id)) ? e.answers.get(id) ?? '—' : '—')).join(' / ');
   out.push(`| ${id} | ${shapeOf(id)} | ${fmtS(hot(eng, id))} | ${fmtS(cold(eng, id))} | ${fmtS(hot(base, id))} | ` +
-    `${fmtS(cold(base, id))} | ${fmtX(ratio(hot, id))} | ${fmtX(ratio(cold, id))} | ${ans} |`);
+    `${fmtS(cold(base, id))} | ${fmtX(ratio(hot, id))} | ${fmtX(ratio(cold, id))} | ` +
+    `${fmtN(hotGets(eng, id))} / ${fmtN(hotGets(base, id))} | ${fmtMiB(hotBytes(eng, id))} / ${fmtMiB(hotBytes(base, id))} | ${ans} |`);
 }
 out.push('');
 out.push('</details>');

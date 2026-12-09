@@ -1,4 +1,2 @@
 #!/usr/bin/env bash
-set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
-exec "${INFINO_PYTHON:-$HERE/.venv/bin/python}" "$HERE/adapter.py" start "$@"
+exec "$(dirname "$0")/run" start "$@"

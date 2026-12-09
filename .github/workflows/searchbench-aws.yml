@@ -2,11 +2,13 @@
 #
 # One box runs the engines one after another, each alone (.github/aws/box.sh), so they are compared
 # on the same hardware. Each loads a corpus slice or the full 1B rows with lib/benchmark.sh --index
-# and is queried with a restart and page-cache drop before every query (3 tries, 60 s cap). Infino is
+# and is queried with a restart and page-cache drop before every query (3 tries, 60 s cap), then
+# ROUNDS-1 more query passes run, the engines interleaved; each query's per-try median across rounds
+# is reported, as the published run sets do. Infino is
 # built on the box from an infino git ref (default main); Datadog BYOC runs its public image with no
-# API key. The run summary ranks the engines with the results page's geomean over their common
-# queries and compares their answers. At 1B, an Infino-only run compares against the published
-# Datadog BYOC column in runs/hippo-20261105.
+# API key. The run summary gives Infino's time relative to Datadog BYOC (×1.00; below ×1 Infino is
+# faster) over their common queries, and compares their answers. At 1B, an Infino-only run
+# compares against the published Datadog BYOC column in runs/hippo-20261105.
 #
 # Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
 # indexes during the run and carries the results from the box to the runner; both are deleted.
@@ -20,6 +22,11 @@ on:
         type: choice
         options: [otel_logs_1m, otel_logs_10m, otel_logs_100m, otel_logs_1b]
         default: otel_logs_1m
+      rounds:
+        description: Query rounds (each query's per-try median across them is reported)
+        type: choice
+        options: ["3", "1", "5"]
+        default: "3"
       engines:
         description: Engines to run
         type: choice
@@ -51,6 +58,7 @@ concurrency:
 env:
   RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
   DATASET: ${{ inputs.dataset || 'otel_logs_1m' }}
+  ROUNDS: ${{ inputs.rounds || '3' }}
   ENGINES: ${{ (inputs.engines == 'infino' || inputs.engines == 'datadog-byoc') && inputs.engines || 'datadog-byoc infino' }}
   INFINO_REF: ${{ inputs.infino_ref || 'main' }}
   INFINO_ANALYZER: ${{ inputs.infino_analyzer || 'split_by_non_alpha' }}
@@ -112,6 +120,16 @@ jobs:
           name: results
           path: out
 
+      - name: Merge rounds
+        run: |
+          # Each query's per-try median across rounds, as the published run sets report; the answers
+          # come from the first round's query log.
+          for e in infino datadog-byoc; do
+            ls out/$e/round*/$e.json >/dev/null 2>&1 || continue
+            node .github/scripts/merge_rounds.mjs out/$e/$e.json $(ls -v out/$e/round*/$e.json)
+            cp out/$e/round1/$e.results.log out/$e/$e.results.log 2>/dev/null || true
+          done
+
       - name: Compare
         run: |
           [[ -f out/infino/infino.json ]] || { echo "::error::no Infino results: see the bench job"; exit 1; }
@@ -129,7 +147,7 @@ jobs:
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           {
             echo "Run [${GITHUB_RUN_ID}](${run_url}), $(date -u +%F). Infino \`${INFINO_REF}\` (\`${commit}\`), analyzer \`${INFINO_ANALYZER}\`."
-            echo "${DATASET}, one AWS m8gd.4xlarge for both engines (us-east-1), index on S3.${note}"
+            echo "${DATASET}, one AWS m8gd.4xlarge for both engines (us-east-1), index on S3. Per-query, per-try median of ${ROUNDS} round(s), the engines interleaved.${note}"
             echo
             node .github/scripts/compare_engines.mjs out/infino/infino.json out/datadog-byoc/datadog-byoc.json
           } > out/comparison.md
