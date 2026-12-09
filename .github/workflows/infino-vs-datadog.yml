@@ -1,0 +1,158 @@
+# Run the Infino and Datadog BYOC adapters on the same runner class and compare them.
+#
+# Each engine runs alone on its own GitHub-hosted runner (ubuntu-24.04: 4 vCPU, 16 GiB, local
+# disk), over a smoke slice of the corpus (lib/download-otel-logs). The run summary ranks both with
+# the results page's geomean over their common queries and checks that their answers agree.
+# Shared runners are noisy: read the numbers as a regression and correctness check, not as the
+# published benchmark (runs/ holds those, from dedicated machines).
+#
+# Datadog BYOC runs its public image with reverse connection off, so it needs no Datadog API key.
+# Infino runs the release pinned in infino/requirements.txt, or a build of any infino git ref.
+name: Infino vs Datadog BYOC
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: Corpus slice
+        type: choice
+        options: [otel_logs_1m, otel_logs_10m, otel_logs_100k]
+        default: otel_logs_1m
+      infino_ref:
+        description: infino git ref to build (branch, tag or SHA); empty runs the pinned release
+        type: string
+        default: ""
+      infino_analyzer:
+        description: Infino's Body analyzer (split_by_non_alpha needs a build that has it)
+        type: choice
+        options: [pattern, split_by_non_alpha, standard]
+        default: pattern
+  pull_request:
+    paths:
+      - infino/**
+      - datadog-byoc/**
+      - lib/**
+      - frontend/common_geomean.mjs
+      - .github/scripts/compare_engines.mjs
+      - .github/workflows/infino-vs-datadog.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  # A pull request keeps only its latest run; dispatched runs never cancel each other.
+  group: infino-vs-datadog-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  SEARCHBENCH_DATASET: ${{ inputs.dataset || 'otel_logs_1m' }}
+  INFINO_REF: ${{ inputs.infino_ref || '' }}
+  INFINO_ANALYZER: ${{ inputs.infino_analyzer || 'pattern' }}
+
+jobs:
+  bench:
+    name: ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [infino, datadog-byoc]
+    env:
+      SEARCHBENCH_DATA_DIR: ${{ github.workspace }}/_data
+      SEARCHBENCH_RESULTS: ${{ github.workspace }}/_out/${{ matrix.engine }}.json
+      # Stop, drop the page cache and restart before every query, as on a real run, so try 1 is
+      # cold. Smoke slices skip this by default.
+      SEARCHBENCH_RESTART: "yes"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the driver's Python dependencies
+        run: python3 -m pip install -r lib/requirements.txt
+
+      - name: Cache the corpus slice
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SEARCHBENCH_DATA_DIR }}/${{ env.SEARCHBENCH_DATASET }}
+          key: searchbench-${{ env.SEARCHBENCH_DATASET }}-v1
+
+      - name: Check out infino ${{ env.INFINO_REF }}
+        if: matrix.engine == 'infino' && env.INFINO_REF != ''
+        uses: actions/checkout@v4
+        with:
+          repository: infino-ai/infino
+          ref: ${{ env.INFINO_REF }}
+          path: infino-src
+
+      - name: Cache the infino build
+        if: matrix.engine == 'infino' && env.INFINO_REF != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: infino-src/infino-python -> target
+
+      - name: Build infino ${{ env.INFINO_REF }}
+        if: matrix.engine == 'infino' && env.INFINO_REF != ''
+        run: |
+          # rustup reads the toolchain from infino-src/rust-toolchain.toml.
+          python3 -m pip install 'maturin>=1.7,<2.0'
+          (cd infino-src && maturin build --release --manifest-path infino-python/Cargo.toml --out "$RUNNER_TEMP/wheel")
+          python3 -m venv "$RUNNER_TEMP/infino-venv"
+          "$RUNNER_TEMP/infino-venv/bin/pip" install "$RUNNER_TEMP"/wheel/*.whl pyarrow==24.0.0
+          echo "INFINO_PYTHON=$RUNNER_TEMP/infino-venv/bin/python" >> "$GITHUB_ENV"
+
+      - name: Load and query
+        working-directory: ${{ matrix.engine }}
+        run: ./benchmark.sh --index
+
+      - name: Stop the engine
+        if: always()
+        working-directory: ${{ matrix.engine }}
+        run: ./stop || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.engine }}
+          path: _out/
+          if-no-files-found: warn
+
+  compare:
+    needs: bench
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          merge-multiple: true
+          path: out
+
+      - name: Compare
+        run: |
+          for f in out/infino.json out/datadog-byoc.json; do
+            [[ -f "$f" ]] || { echo "::error::missing $f: see the bench job's log"; exit 1; }
+          done
+          {
+            echo "Infino: ${INFINO_REF:-pinned release}, analyzer ${INFINO_ANALYZER}. Dataset ${SEARCHBENCH_DATASET}."
+            echo
+            node .github/scripts/compare_engines.mjs out/infino.json out/datadog-byoc.json
+          } | tee comparison.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comparison
+          path: comparison.md
+          if-no-files-found: ignore

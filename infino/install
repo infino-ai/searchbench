@@ -7,7 +7,11 @@ if [[ -z "${INFINO_PYTHON:-}" ]]; then
     [[ -x "$HERE/.venv/bin/python" ]] || "${SEARCHBENCH_PYTHON:-python3}" -m venv "$HERE/.venv"
     "$HERE/.venv/bin/python" -m pip install --require-hashes -r "$HERE/requirements.txt"
 fi
-PYTHON="${INFINO_PYTHON:-$HERE/.venv/bin/python}"
-"$PYTHON" -c 'import infino, pyarrow; assert infino.__version__ == "0.13.5", "expected infino 0.13.5 (requirements.txt)"'
+if [[ -z "${INFINO_PYTHON:-}" ]]; then
+    "$HERE/.venv/bin/python" -c 'import infino, pyarrow; assert infino.__version__ == "0.13.5", "expected infino 0.13.5 (requirements.txt)"'
+else
+    # A caller-supplied interpreter may carry an unreleased build: check it imports, not its version.
+    "$INFINO_PYTHON" -c 'import infino, pyarrow; print("infino", infino.__version__)'
+fi
 # A local table is rebuilt by ./load; drop a stale one so --index starts clean.
 if [[ -z "${INFINO_URI:-}" ]]; then rm -rf "$HERE/.data"; fi

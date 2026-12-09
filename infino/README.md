@@ -61,3 +61,15 @@ records stay apart.
 | `INFINO_APPEND_ROWS` | 4000000 | rows per append during load |
 | `INFINO_TARGET_SUPERFILE_MB` | engine default | optimize's target file size |
 | `INFINO_PYTHON` | `infino/.venv/bin/python` | interpreter with `infino` and `pyarrow` |
+
+## CI comparison with Datadog BYOC
+
+`.github/workflows/infino-vs-datadog.yml` runs this adapter and [`datadog-byoc/`](../datadog-byoc/README.md)
+on separate GitHub-hosted runners of one class (ubuntu-24.04: 4 vCPU, 16 GiB) over a corpus slice
+(`otel_logs_1m` by default; 100k and 10m on dispatch), restarting each engine before every query so
+try 1 is cold. The run summary ranks the two with the results page's geomean over their common
+queries and compares their answers: the count for a count query, else the rows returned.
+It runs on pull requests that touch either adapter or `lib/`, and on dispatch, where
+`infino_ref` builds any infino branch, tag or SHA instead of the pinned release and
+`infino_analyzer` picks Body's analyzer. Shared runners are noisy: these numbers are a regression
+and correctness check, not the published benchmark.
