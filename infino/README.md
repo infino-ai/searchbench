@@ -84,8 +84,8 @@ query. Dispatch it with a dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the e
 git ref to build (default `main`) and Body's analyzer (default `split_by_non_alpha`). At 1B, an
 Infino-only run compares against the published Datadog BYOC column.
 
-Results stay on the workflow run. The run summary has both engines' geomeans (the results page's,
-over their common queries), load time and size, the median cold-minus-hot cost, Infino / Datadog
+Results stay on the workflow run. The run summary has Infino's time relative to Datadog BYOC (×1.00: the
+geomean of the per-query ratios over their common queries; below ×1 Infino is faster), load time and size, the median cold-minus-hot cost, Infino / Datadog
 ratios by query shape, the slowest queries hot and cold with their SQL, answers that differ and
 queries an engine did not answer; the artifacts hold the raw results and logs. `.github/aws/` holds
 the box script and the launch, wait, fetch and terminate steps; the box powers itself off after a

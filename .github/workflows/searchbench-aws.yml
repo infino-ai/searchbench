@@ -4,9 +4,9 @@
 # on the same hardware. Each loads a corpus slice or the full 1B rows with lib/benchmark.sh --index
 # and is queried with a restart and page-cache drop before every query (3 tries, 60 s cap). Infino is
 # built on the box from an infino git ref (default main); Datadog BYOC runs its public image with no
-# API key. The run summary ranks the engines with the results page's geomean over their common
-# queries and compares their answers. At 1B, an Infino-only run compares against the published
-# Datadog BYOC column in runs/hippo-20261105.
+# API key. The run summary gives Infino's time relative to Datadog BYOC (×1.00; below ×1 Infino is
+# faster) over their common queries, and compares their answers. At 1B, an Infino-only run
+# compares against the published Datadog BYOC column in runs/hippo-20261105.
 #
 # Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
 # indexes during the run and carries the results from the box to the runner; both are deleted.

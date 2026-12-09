@@ -8,13 +8,12 @@
 // gives each query's text and answer: the count itself for a count query (one integer), else the
 // number of rows returned.
 //
-// Ranking is the results page's: the geometric mean of (10 ms + engine) / (10 ms + fastest) over the
-// queries both engines answered without a timeout (frontend/common_geomean.mjs). Per-query and
-// per-shape ratios are engine / baseline with the same 10 ms smoothing: above ×1 the engine is
-// slower. Hot = the fastest of tries 2..n, cold = try 1.
+// The baseline (the second results file) is ×1.00. Every ratio is engine / baseline with 10 ms
+// smoothing, (10 ms + engine) / (10 ms + baseline), the results page's per-query ratio: below ×1 the
+// engine is faster, above ×1 slower. The headline is the geometric mean of the per-query ratios over
+// the queries both answered without a timeout. Hot = the fastest of tries 2..n, cold = try 1.
 
 import { readFileSync, existsSync } from 'node:fs';
-import { commonGeomean } from '../../frontend/common_geomean.mjs';
 
 const paths = process.argv.slice(2);
 if (paths.length !== 2) {
@@ -91,8 +90,13 @@ const code = (s, n = 140) => {
 };
 
 const out = [];
-const gHot = commonGeomean(engines, ids, hot, isTimeout);
-const gCold = commonGeomean(engines, ids, cold, isTimeout);
+// Engine / baseline over the queries both answered (no timeout).
+const relative = f => {
+  const rs = ids.map(id => ratio(f, id)).filter(v => v !== null);
+  return { value: geomean(rs), common: rs.length };
+};
+const rHot = relative(hot), rCold = relative(cold);
+const relOf = (e, r) => (e === base ? 1 : r.value);
 const answered = e => ids.filter(id => ok(hot(e, id))).length;
 // Median of cold - hot over answered queries: a large, uniform value is a fixed per-restart cost
 // (process start, table open, metadata), not search work.
@@ -103,16 +107,17 @@ const coldPenalty = e => {
 
 out.push(`### ${eng.label} vs ${base.label} — ${eng.raw.dataset}`);
 out.push('');
-out.push(`Geomean: ratio to the faster engine on each query, 10 ms smoothing, over the queries both answered ` +
-  `(hot ${gHot.common} of ${gHot.total}, cold ${gCold.common} of ${gCold.total}). ×1.00 is best.`);
+out.push(`${base.label} = ×1.00. ${eng.label}'s time relative to it: the geometric mean of ${eng.label} / ${base.label} per query, ` +
+  `10 ms smoothing, over the queries both answered (hot ${rHot.common}, cold ${rCold.common} of ${ids.length}). ` +
+  `Below ×1 ${eng.label} is faster.`);
 out.push('');
 // Hot GETs and MiB summed over the queries both engines answered with a hot count.
 const s3Common = ids.filter(id => engines.every(e => ok(hot(e, id)) && hotGets(e, id) !== null));
 const sumOf = (e, f) => (s3Common.length ? s3Common.reduce((a, id) => a + f(e, id), 0) : null);
-out.push('| engine | version | geomean hot | geomean cold | median cold − hot | hot GETs | hot MiB | answered | load | data size |');
+out.push('| engine | version | hot vs baseline | cold vs baseline | median cold − hot | hot GETs | hot MiB | answered | load | data size |');
 out.push('|---|---|---|---|---|---|---|---|---|---|');
 for (const e of engines) {
-  out.push(`| ${cell(e.system)} | ${cell(e.raw.version ?? '—')} | ${fmtX(gHot.get(e.system))} | ${fmtX(gCold.get(e.system))} | ${fmtS(coldPenalty(e))} | ${fmtN(sumOf(e, hotGets))} | ${fmtMiB(sumOf(e, hotBytes))} | ` +
+  out.push(`| ${cell(e.system)} | ${cell(e.raw.version ?? '—')} | ${fmtX(relOf(e, rHot))} | ${fmtX(relOf(e, rCold))} | ${fmtS(coldPenalty(e))} | ${fmtN(sumOf(e, hotGets))} | ${fmtMiB(sumOf(e, hotBytes))} | ` +
     `${answered(e)} / ${ids.length} | ${fmtLoad(e.raw.load_time)} | ${fmtBytes(e.raw.data_size)} |`);
 }
 out.push('');
