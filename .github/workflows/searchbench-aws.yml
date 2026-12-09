@@ -1,11 +1,15 @@
 # Infino vs Datadog BYOC on the published run set's machine: AWS m8gd.4xlarge, S3, us-east-1.
 #
-# Each engine gets its own box (.github/aws/box.sh), loads a corpus slice or the full 1B rows with
-# lib/benchmark.sh --index, and queries it with a restart and page-cache drop before every query
-# (3 tries, 60 s cap). Infino is built on the box from an infino git ref (default main); Datadog BYOC
-# runs its public image with no API key. The run summary ranks the engines with the results page's
-# geomean over their common queries and compares their answers. At 1B, an Infino-only run compares
-# against the published Datadog BYOC column in runs/hippo-20261105.
+# One box runs the engines one after another, each alone (.github/aws/box.sh), so they are compared
+# on the same hardware. Each loads a corpus slice or the full 1B rows with lib/benchmark.sh --index
+# and is queried with a restart and page-cache drop before every query (3 tries, 60 s cap). Infino is
+# built on the box from an infino git ref (default main); Datadog BYOC runs its public image with no
+# API key. The run summary ranks the engines with the results page's geomean over their common
+# queries and compares their answers. At 1B, an Infino-only run compares against the published
+# Datadog BYOC column in runs/hippo-20261105.
+#
+# Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
+# indexes during the run and carries the results from the box to the runner; both are deleted.
 name: SearchBench on AWS
 
 on:
@@ -38,7 +42,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write # OIDC into AWS: no stored keys
 
 concurrency:
   # A pull request keeps only its latest run; dispatched runs never cancel each other.
@@ -48,32 +51,18 @@ concurrency:
 env:
   RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
   DATASET: ${{ inputs.dataset || 'otel_logs_1m' }}
+  ENGINES: ${{ (inputs.engines == 'infino' || inputs.engines == 'datadog-byoc') && inputs.engines || 'datadog-byoc infino' }}
   INFINO_REF: ${{ inputs.infino_ref || 'main' }}
   INFINO_ANALYZER: ${{ inputs.infino_analyzer || 'split_by_non_alpha' }}
   SB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    outputs:
-      engines: ${{ steps.e.outputs.engines }}
-    steps:
-      - id: e
-        run: |
-          case "${{ inputs.engines || 'both' }}" in
-            both) echo 'engines=["infino","datadog-byoc"]' >> "$GITHUB_OUTPUT" ;;
-            *)    echo 'engines=["${{ inputs.engines }}"]' >> "$GITHUB_OUTPUT" ;;
-          esac
-
   bench:
-    needs: plan
-    name: ${{ matrix.engine }}
     runs-on: ubuntu-latest
-    timeout-minutes: 345
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: ${{ fromJSON(needs.plan.outputs.engines) }}
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      id-token: write # OIDC into AWS: no stored keys
     steps:
       - uses: actions/checkout@v4
 
@@ -86,14 +75,14 @@ jobs:
 
       - name: Launch the box
         id: box
-        run: echo "id=$(.github/aws/bench.sh launch '${{ matrix.engine }}')" >> "$GITHUB_OUTPUT"
+        run: echo "id=$(.github/aws/bench.sh launch)" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for the run (${{ env.DATASET }})
-        run: .github/aws/bench.sh wait '${{ matrix.engine }}'
+      - name: Wait for ${{ env.ENGINES }} on ${{ env.DATASET }}
+        run: .github/aws/bench.sh wait
 
       - name: Fetch results
         if: always() && steps.box.outputs.id != ''
-        run: .github/aws/bench.sh fetch '${{ matrix.engine }}' '_out/${{ matrix.engine }}' || true
+        run: .github/aws/bench.sh fetch _out || true
 
       - name: Terminate the box
         if: always()
@@ -103,7 +92,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results-${{ matrix.engine }}
+          name: results
           path: _out/
           if-no-files-found: warn
 
@@ -120,13 +109,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: results-*
-          merge-multiple: true
+          name: results
           path: out
 
       - name: Compare
         run: |
-          [[ -f out/infino/infino.json ]] || { echo "::error::no Infino results: see the infino job"; exit 1; }
+          [[ -f out/infino/infino.json ]] || { echo "::error::no Infino results: see the bench job"; exit 1; }
           note=""
           if [[ ! -f out/datadog-byoc/datadog-byoc.json ]]; then
             if [[ "$DATASET" == otel_logs_1b ]]; then
@@ -134,19 +122,23 @@ jobs:
               cp runs/hippo-20261105/datadog-byoc/results/*.json out/datadog-byoc/datadog-byoc.json
               note=" Datadog BYOC: the published column (runs/hippo-20261105), not rerun."
             else
-              echo "::error::no Datadog BYOC results: see the datadog-byoc job"; exit 1
+              echo "::error::no Datadog BYOC results: see the bench job"; exit 1
             fi
           fi
+          commit=$(cut -c1-10 out/infino/infino-commit.txt 2>/dev/null)
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           {
-            echo "Infino \`${INFINO_REF}\` ($(cut -c1-10 out/infino/infino-commit.txt 2>/dev/null)), analyzer ${INFINO_ANALYZER}. ${DATASET} on AWS m8gd.4xlarge, S3.${note}"
+            echo "Run [${GITHUB_RUN_ID}](${run_url}), $(date -u +%F). Infino \`${INFINO_REF}\` (\`${commit}\`), analyzer \`${INFINO_ANALYZER}\`."
+            echo "${DATASET}, one AWS m8gd.4xlarge for both engines (us-east-1), index on S3.${note}"
             echo
             node .github/scripts/compare_engines.mjs out/infino/infino.json out/datadog-byoc/datadog-byoc.json
-          } | tee comparison.md >> "$GITHUB_STEP_SUMMARY"
+          } > out/comparison.md
+          cat out/comparison.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload comparison
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: comparison
-          path: comparison.md
+          path: out/comparison.md
           if-no-files-found: ignore
