@@ -1,12 +1,12 @@
 -- Infino: the 92 queries in Infino SQL (DataFusion), same Q01-Q92 tags and result order as
 -- clickhouse/queries.sql and duckdb-parquet/queries.sql.
--- Body is full-text indexed (analyzer `split_by_non_alpha`, with positions). Terms, AND/OR, phrases and
--- negation are text_match(Body, query [, mode]) predicates answered from the index; a quoted
--- query is a phrase. Token patterns: prefix/suffix/infix and the c.che wildcard are an ILIKE
--- answered from the term dictionary, then a token-boundary regex on those rows; tokens are the
--- maximal ASCII alphanumeric runs of Body, case folded, as in the other adapters.
--- sb_fuzzy(Body, 'term', d) is expanded by the adapter into an ILIKE prefilter and one regex
--- over every token within Damerau-Levenshtein distance d (`./run expand` prints it).
+-- Plain SQL: each query says what the bench asks, with no prefilter or rewrite standing in for
+-- an engine path. Body is full-text indexed (analyzer `split_by_non_alpha`, with positions), so
+-- its tokens are the bench's: maximal ASCII alphanumeric runs, lowercased.
+-- Terms, AND/OR, phrases and negation are text_match(Body, query [, mode]); a quoted query is a
+-- phrase. Prefix, suffix and the c.che wildcard are regexp_like(lower(Body), …) with the bench's
+-- token boundaries; infix is ILIKE '%x%'. Fuzzy is the per-token levenshtein over
+-- unnest(string_to_array(…)) of the lowercased, separator-collapsed Body.
 -- Top-k (Q33-Q53) is bm25_search / bm25_search_prefix, k = 100; a WHERE on the function ranks
 -- within the rows the predicate keeps (the top 100 among them, not a filtered global top 100).
 -- Unsupported: Q13 (proximity) and Q48-Q49 (fuzzy top-k).
@@ -43,27 +43,27 @@ SELECT count(*) FROM otel_logs WHERE text_match(Body, '"failed to place order" c
 -- Q15 task=count filter=phrase,and freq=mid (phrase AND term)
 SELECT count(*) FROM otel_logs WHERE text_match(Body, '"failed to place order" charge', 'and');
 -- Q16 task=count filter=regexp freq=hi (charg.*)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%charg%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])charg');
 -- Q17 task=count filter=regexp freq=hi (ord.*)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%ord%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[oO][rR][dD]'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])ord');
 -- Q18 task=count filter=regexp freq=mid (conn.*)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%conn%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][oO][nN][nN]'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])conn');
 -- Q19 task=count filter=regexp freq=hi (single-char wildcard mid: c.che -> cache)
-SELECT count(*) FROM otel_logs WHERE Body ILIKE '%che%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][a-zA-Z0-9][cC][hH][eE]($|[^a-zA-Z0-9])');
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])c[a-z0-9]che([^a-z0-9]|$)');
 -- Q20 task=count filter=prefix freq=mid (conn)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%conn%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][oO][nN][nN]'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])conn');
 -- Q21 task=count filter=prefix freq=hi (charg)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%charg%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])charg');
 -- Q22 task=count filter=fuzzy freq=mid (levenshtein distance 1)
-SELECT count(*) FROM otel_logs WHERE sb_fuzzy(Body, 'connection', 1);
+SELECT count(DISTINCT rid) FROM (SELECT _id AS rid, unnest(string_to_array(regexp_replace(lower(body), '[^a-z0-9]+', ' ', 'g'), ' ')) AS tok FROM otel_logs) WHERE tok <> '' AND levenshtein(tok, 'connection') <= 1;
 -- Q23 task=count filter=fuzzy freq=mid (levenshtein distance 2)
-SELECT count(*) FROM otel_logs WHERE sb_fuzzy(Body, 'connection', 2);
+SELECT count(DISTINCT rid) FROM (SELECT _id AS rid, unnest(string_to_array(regexp_replace(lower(body), '[^a-z0-9]+', ' ', 'g'), ' ')) AS tok FROM otel_logs) WHERE tok <> '' AND levenshtein(tok, 'connection') <= 2;
 -- Q24 task=count filter=fuzzy,prefix freq=mid (levenshtein-2 AND prefix, same 'conn' root)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%conn%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][oO][nN][nN]')) AND sb_fuzzy(Body, 'connection', 2);
+SELECT count(DISTINCT rid) FROM (SELECT _id AS rid, body, unnest(string_to_array(regexp_replace(lower(body), '[^a-z0-9]+', ' ', 'g'), ' ')) AS tok FROM otel_logs) WHERE regexp_like(lower(body), '(^|[^a-z0-9])conn') AND tok <> '' AND levenshtein(tok, 'connection') <= 2;
 -- Q25 task=count filter=like freq=mid (prefix wildcard conn%)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%conn%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][oO][nN][nN]'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])conn');
 -- Q26 task=count filter=like freq=hi (suffix wildcard %tion)
-SELECT count(*) FROM otel_logs WHERE (Body ILIKE '%tion%' AND regexp_like(Body, '[tT][iI][oO][nN]($|[^a-zA-Z0-9])'));
+SELECT count(*) FROM otel_logs WHERE regexp_like(lower(Body), 'tion([^a-z0-9]|$)');
 -- Q27 task=count filter=like freq=mid (middle wildcard %nnec%)
 SELECT count(*) FROM otel_logs WHERE Body ILIKE '%nnec%';
 -- Q28 task=count filter=and,negation freq=hi (error but NOT cache)
@@ -127,9 +127,9 @@ SELECT SeverityText, count(*) AS cnt FROM otel_logs WHERE text_match(Body, 'fail
 -- Q57 task=group_by filter=or freq=hi (key=ScopeName, top 20 ordered)
 SELECT ScopeName, count(*) AS cnt FROM otel_logs WHERE text_match(Body, 'error failed') GROUP BY ScopeName ORDER BY cnt DESC LIMIT 20;
 -- Q58 task=group_by filter=regexp freq=hi (key=ScopeName)
-SELECT ScopeName, count(*) AS cnt FROM otel_logs WHERE (Body ILIKE '%charg%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]')) GROUP BY ScopeName ORDER BY cnt DESC LIMIT 20;
+SELECT ScopeName, count(*) AS cnt FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])charg') GROUP BY ScopeName ORDER BY cnt DESC LIMIT 20;
 -- Q59 task=group_by filter=fuzzy freq=mid (key=ScopeName)
-SELECT ScopeName, count(*) AS cnt FROM otel_logs WHERE sb_fuzzy(Body, 'connection', 1) GROUP BY ScopeName ORDER BY cnt DESC LIMIT 20;
+SELECT scopename, count(DISTINCT rid) AS cnt FROM (SELECT _id AS rid, scopename, unnest(string_to_array(regexp_replace(lower(body), '[^a-z0-9]+', ' ', 'g'), ' ')) AS tok FROM otel_logs) WHERE tok <> '' AND levenshtein(tok, 'connection') <= 1 GROUP BY scopename ORDER BY cnt DESC LIMIT 20;
 -- Q60 task=group_by filter=or freq=hi (key=ScopeName, NO order by)
 SELECT ScopeName, count(*) AS cnt FROM otel_logs WHERE text_match(Body, 'error failed') GROUP BY ScopeName;
 -- Q61 task=group_by filter=term freq=hi (key=minute)
@@ -159,7 +159,7 @@ SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ServiceNa
 -- Q73 task=recent filter=window (pure time-series tail: recent cart logs, no text search)
 SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ServiceName = 'cart' AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 00:30:00' ORDER BY Timestamp DESC LIMIT 100;
 -- Q74 task=recent filter=regexp,window freq=hi (recent charg* logs in a 6h window)
-SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE (Body ILIKE '%charg%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]')) AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 06:00:00' ORDER BY Timestamp DESC LIMIT 100;
+SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])charg') AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 06:00:00' ORDER BY Timestamp DESC LIMIT 100;
 -- Q75 task=recent filter=or,window freq=mid (recent connection/request/conversion logs)
 SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE text_match(Body, 'connection request conversion') AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 00:30:00' ORDER BY Timestamp DESC LIMIT 100;
 -- Q76 task=recent filter=and,window freq=hi (checkout failed&order, NO order by)
@@ -175,7 +175,7 @@ SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ServiceNa
 -- Q81 task=recent filter=window (cart tail, NO order by, no text search)
 SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE ServiceName = 'cart' AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 00:30:00' LIMIT 100;
 -- Q82 task=recent filter=regexp,window freq=hi (charg.* 6h, NO order by)
-SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE (Body ILIKE '%charg%' AND regexp_like(Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]')) AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 06:00:00' LIMIT 100;
+SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE regexp_like(lower(Body), '(^|[^a-z0-9])charg') AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 06:00:00' LIMIT 100;
 -- Q83 task=recent filter=or,window freq=mid (connection/request/conversion, NO order by)
 SELECT Timestamp, ServiceName, SeverityText, Body FROM otel_logs WHERE text_match(Body, 'connection request conversion') AND Timestamp BETWEEN '2025-09-23 00:00:00' AND '2025-09-23 00:30:00' LIMIT 100;
 -- Q84 task=join filter=term freq=hi (frontend 'failed' traces that also involve payment)
@@ -185,7 +185,7 @@ SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId 
 -- Q86 task=join filter=phrase freq=mid
 SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND text_match(a.Body, '"failed to place order"') AND b.ServiceName = 'payment';
 -- Q87 task=join filter=regexp freq=hi
-SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND (a.Body ILIKE '%charg%' AND regexp_like(a.Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]')) AND b.ServiceName = 'frontend';
+SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND regexp_like(lower(a.Body), '(^|[^a-z0-9])charg') AND b.ServiceName = 'frontend';
 -- Q88 task=join filter=and freq=hi (failed&order traces that also involve cart)
 SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND text_match(a.Body, 'failed order', 'and') AND b.ServiceName = 'cart';
 -- Q89 task=join filter=or freq=mid
@@ -195,4 +195,4 @@ SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId 
 -- Q91 task=join filter=term freq=hi
 SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND text_match(a.Body, 'order') AND b.ServiceName = 'payment';
 -- Q92 task=join filter=prefix freq=hi
-SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND (a.Body ILIKE '%charg%' AND regexp_like(a.Body, '(^|[^a-zA-Z0-9])[cC][hH][aA][rR][gG]')) AND b.ServiceName = 'frontend';
+SELECT count(DISTINCT a.TraceId) FROM otel_logs a JOIN otel_logs b ON a.TraceId = b.TraceId WHERE a.TraceId != '' AND regexp_like(lower(a.Body), '(^|[^a-z0-9])charg') AND b.ServiceName = 'frontend';

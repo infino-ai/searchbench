@@ -2195,7 +2195,6 @@ dependencies = [
  "arrow-select",
  "infino",
  "parquet",
- "regex",
  "serde",
  "serde_json",
 ]

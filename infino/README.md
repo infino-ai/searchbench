@@ -10,7 +10,9 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
 
 - `./start` launches one long-lived worker (`infino-searchbench serve`) that holds an Infino connection;
   `./query` sends it SQL over a Unix socket. `./stop` ends it, so the driver's restart before each
-  query makes try 1 cold; tries 2 and 3 reuse the connection's in-memory metadata.
+  query makes try 1 cold; tries 2 and 3 reuse the connection's in-memory metadata. At start, untimed,
+  the worker opens the table's metadata and runs `SELECT 1` to set up the SQL engine; neither reads
+  table data, as every engine has its metadata open and its query layer up before it serves.
 - **Timing:** the worker times `query_sql` plus formatting the result rows; not process startup
   or the socket round trip.
 - **Object-store requests:** each try also reports the GETs (foreground, background and HEADs;
@@ -21,8 +23,10 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
   the engine reads object storage directly and caches no data on disk, so every try reads the
   store. With one, the cache is emptied on every `./start` (set `INFINO_KEEP_CACHE=yes` to keep it).
 - **Load:** the seven columns the queries read (Timestamp, TraceId, SeverityText, SeverityNumber,
-  ServiceName, Body, ScopeName); the three map-typed attribute columns are not loaded. Body is
-  full-text indexed with positions (phrases). Rows are appended in source order,
+  ServiceName, Body, ScopeName); the three map-typed attribute columns are not loaded. The table
+  indexes what Datadog BYOC's `index_config.json` does: Body full-text with positions (phrases);
+  ServiceName, SeverityText and ScopeName as exact values (the `keyword` analyzer: filters and group
+  keys); Timestamp and SeverityNumber with a range index (windows, `>=`, `ORDER BY Timestamp`). Rows are appended in source order,
   `INFINO_APPEND_ROWS` (4M) per append, then the table is optimized (merged); `load_time` includes
   both. `./watch-load` follows progress.
 - **Tokens:** the bench's tokens are the maximal ASCII alphanumeric runs of the lowercased Body.
@@ -31,14 +35,17 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
 
 ## Queries
 
-`queries.sql`, in Infino SQL. 89 of 92 run; Q13 (proximity) and Q48–Q49 (fuzzy top-k) are
+`queries.sql`, in plain Infino SQL: each query says what the bench asks, with no prefilter, rewrite
+or shortcut standing in for an engine path, so a slow query is an engine finding.
+89 of 92 run; Q13 (proximity) and Q48–Q49 (fuzzy top-k) are
 unsupported.
 
 | shape | Infino |
 |---|---|
 | term, AND, OR, phrase, negation | `text_match(Body, 'a b' [, 'and'])`, a quoted query is a phrase; answered from the index |
-| prefix, suffix, infix, `c.che` | `Body ILIKE '%x%'` (answered from the term dictionary), then a token-boundary `regexp_like` |
-| fuzzy | `sb_fuzzy(Body, 'connection', d)`, expanded by the adapter: an `ILIKE` prefilter on 2d+1 pieces of the term, then one regex over every token within Damerau-Levenshtein distance d (`./run expand < queries.sql` prints the SQL) |
+| prefix, suffix, `c.che` | `regexp_like(lower(Body), '(^\|[^a-z0-9])charg')`, with the bench's token boundaries; no prefilter |
+| infix | `Body ILIKE '%nnec%'` |
+| fuzzy | per-token `levenshtein` over `unnest(string_to_array(regexp_replace(lower(Body), '[^a-z0-9]+', ' ', 'g'), ' '))`; no prefilter |
 | top-k (k = 100) | `bm25_search` / `bm25_search_prefix`; a `WHERE` on the function returns the top 100 among the rows it keeps (Q42, Q52, Q53) |
 | group-by, recent, joins | plain SQL |
 
@@ -62,6 +69,8 @@ records stay apart.
 | `INFINO_CACHE_DIR` | unset | disk cache for object-store reads; unset = no data cache |
 | `INFINO_CACHE_BUDGET_BYTES` | engine default | disk-cache budget |
 | `INFINO_ANALYZER` | `split_by_non_alpha` | Body's analyzer |
+| `INFINO_KEYWORD_COLUMNS` | `servicename,severitytext,scopename` | columns given a `keyword` full-text index |
+| `INFINO_RANGE_COLUMNS` | `timestamp,severitynumber` | columns given a range index |
 | `INFINO_APPEND_ROWS` | 4000000 | rows per append during load |
 | `INFINO_TARGET_SUPERFILE_MB` | engine default | optimize's target file size |
 | `INFINO_SRC` | unset | infino checkout `./install` builds against; unset, the commit in `worker/Cargo.lock` |

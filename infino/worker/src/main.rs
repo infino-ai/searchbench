@@ -7,10 +7,13 @@
 //! object-store requests and bytes the query caused (the connection's usage ledger: GETs, background
 //! GETs and HEADs; hedged duplicate requests are not counted).
 //!
-//! Commands: serve, start, stop, check, version, data-size, state-dir, expand, load, query.
+//! The worker opens the table and runs `SELECT 1` when it starts, untimed: the metadata open and
+//! the SQL engine's one-time set-up are what every engine does before it serves, and neither reads
+//! table data. Only `query_sql` is timed.
+//!
+//! Commands: serve, start, stop, check, version, data-size, state-dir, load, query.
 
 use std::{
-    collections::BTreeSet,
     env,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
@@ -34,7 +37,6 @@ use infino::{
     connect_with,
 };
 use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -66,6 +68,19 @@ struct Config {
     analyzer: String,
     append_rows: usize,
     target_superfile_mb: Option<u64>,
+    /// Columns given an exact-value (`keyword`) full-text index, lowercased names.
+    keyword_columns: Vec<String>,
+    /// Columns given a range index, lowercased names.
+    range_columns: Vec<String>,
+}
+
+fn env_list(name: &str, default: &str) -> Vec<String> {
+    env::var(name)
+        .unwrap_or_else(|_| default.to_string())
+        .split(',')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 fn adapter_dir() -> PathBuf {
@@ -98,6 +113,10 @@ fn configuration() -> Result<Config> {
         analyzer: env::var("INFINO_ANALYZER").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "split_by_non_alpha".into()),
         append_rows: env_num("INFINO_APPEND_ROWS")?.unwrap_or(4_000_000),
         target_superfile_mb: env_num("INFINO_TARGET_SUPERFILE_MB")?,
+        // As Datadog BYOC's index config: ServiceName, SeverityText and ScopeName as exact values
+        // (filters and group keys), Timestamp and SeverityNumber range-queryable.
+        keyword_columns: env_list("INFINO_KEYWORD_COLUMNS", "servicename,severitytext,scopename"),
+        range_columns: env_list("INFINO_RANGE_COLUMNS", "timestamp,severitynumber"),
     })
 }
 
@@ -135,87 +154,6 @@ fn state_dir() -> Result<PathBuf> {
     Ok(path)
 }
 
-// --- query macros -------------------------------------------------------------------------
-// Token semantics follow the bench: tokens are the maximal ASCII alphanumeric runs of
-// lower(Body). Fuzzy terms have no index form, so sb_fuzzy(Body, 'term', d) expands to an
-// indexed ILIKE prefilter plus one regex over the tokens within Damerau-Levenshtein distance d.
-
-const SEP: &str = "[^a-zA-Z0-9]";
-const ALNUM: &str = "[a-zA-Z0-9]";
-/// The "any token character" atom of an edit.
-const ANY: char = '.';
-
-fn ci(ch: char) -> String {
-    if ch == ANY {
-        ALNUM.to_string()
-    } else if ch.is_ascii_alphabetic() {
-        format!("[{}{}]", ch.to_ascii_lowercase(), ch.to_ascii_uppercase())
-    } else {
-        ch.to_string()
-    }
-}
-
-/// Every atom list one edit from `atoms`: the atoms themselves, a deletion, a substitution, an
-/// insertion, or an adjacent transposition.
-fn ball1(atoms: &[char]) -> BTreeSet<Vec<char>> {
-    let n = atoms.len();
-    let mut out = BTreeSet::from([atoms.to_vec()]);
-    for i in 0..n {
-        out.insert([&atoms[..i], &atoms[i + 1..]].concat());
-        out.insert([&atoms[..i], &[ANY], &atoms[i + 1..]].concat());
-    }
-    for i in 0..=n {
-        out.insert([&atoms[..i], &[ANY], &atoms[i..]].concat());
-    }
-    for i in 0..n.saturating_sub(1) {
-        out.insert([&atoms[..i], &[atoms[i + 1], atoms[i]], &atoms[i + 2..]].concat());
-    }
-    out
-}
-
-fn fuzzy_predicate(column: &str, term: &str, distance: usize) -> Result<String> {
-    if !(1..=2).contains(&distance) || term.is_empty() || !term.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
-        return err("sb_fuzzy takes a lowercase alphanumeric term and distance 1 or 2");
-    }
-    let atoms: Vec<char> = term.chars().collect();
-    let mut ball = ball1(&atoms);
-    if distance == 2 {
-        ball = ball.iter().flat_map(|b| ball1(b)).collect();
-    }
-    ball.remove(&Vec::new());
-    let mut alternatives: Vec<String> = ball.iter().map(|b| b.iter().map(|&c| ci(c)).collect()).collect();
-    alternatives.sort();
-    alternatives.dedup();
-    let regex = format!("(^|{SEP})({})($|{SEP})", alternatives.join("|"));
-    // Prefilter: d edits (a transposition across a cut counts twice) leave at least one of
-    // 2d+1 consecutive pieces of the term intact, so a matching row contains one of them.
-    let pieces = 2 * distance + 1;
-    let (size, extra) = (term.len() / pieces, term.len() % pieces);
-    let mut parts = Vec::new();
-    let mut at = 0;
-    for i in 0..pieces {
-        let width = size + usize::from(i < extra);
-        parts.push(&term[at..at + width]);
-        at += width;
-    }
-    let prefilter: Vec<String> = parts.iter().filter(|p| !p.is_empty()).map(|p| format!("{column} ILIKE '%{p}%'")).collect();
-    Ok(format!("(({}) AND regexp_like({column}, '{regex}'))", prefilter.join(" OR ")))
-}
-
-fn expand(sql: &str) -> Result<String> {
-    let re = Regex::new(r"sb_fuzzy\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*,\s*'([a-z0-9]+)'\s*,\s*([12])\s*\)").expect("valid regex");
-    let mut out = String::new();
-    let mut last = 0;
-    for c in re.captures_iter(sql) {
-        let m = c.get(0).expect("whole match");
-        out.push_str(&sql[last..m.start()]);
-        out.push_str(&fuzzy_predicate(&c[1], &c[2], c[3].parse()?)?);
-        last = m.end();
-    }
-    out.push_str(&sql[last..]);
-    Ok(out)
-}
-
 // --- load ---------------------------------------------------------------------------------
 
 fn source_files() -> Result<Vec<PathBuf>> {
@@ -231,12 +169,14 @@ fn source_files() -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// The table schema: the queried columns, lowercased; Body as LargeUtf8 (FTS columns are).
-fn table_schema(source: &Schema) -> Result<Arc<Schema>> {
+/// The table schema: the queried columns, lowercased; full-text columns (Body and the keyword
+/// columns) as LargeUtf8, as full-text columns must be.
+fn table_schema(source: &Schema, config: &Config) -> Result<Arc<Schema>> {
     let mut fields = Vec::new();
     for name in COLUMNS {
         let f = source.field_with_name(name)?;
-        let dt = if name == "Body" { DataType::LargeUtf8 } else { f.data_type().clone() };
+        let fts = name == "Body" || config.keyword_columns.contains(&name.to_lowercase());
+        let dt = if fts { DataType::LargeUtf8 } else { f.data_type().clone() };
         fields.push(Field::new(name.to_lowercase(), dt, f.is_nullable()));
     }
     Ok(Arc::new(Schema::new(fields)))
@@ -247,12 +187,18 @@ fn table_schema(source: &Schema) -> Result<Arc<Schema>> {
 fn load(conn: &Connection, config: &Config) -> Result<()> {
     let files = source_files()?;
     let first = ParquetRecordBatchReaderBuilder::try_new(File::open(&files[0])?)?;
-    let schema = table_schema(first.schema())?;
+    let schema = table_schema(first.schema(), config)?;
     drop(first);
     if conn.list_tables()?.iter().any(|t| t == TABLE) {
         conn.drop_table(TABLE, true)?;
     }
-    let spec = IndexSpec::new().fts(FtsField::new("body").analyzer(config.analyzer.as_str()).positions(true));
+    let mut spec = IndexSpec::new().fts(FtsField::new("body").analyzer(config.analyzer.as_str()).positions(true));
+    for c in &config.keyword_columns {
+        spec = spec.fts(FtsField::new(c.as_str()).analyzer("keyword"));
+    }
+    for c in &config.range_columns {
+        spec = spec.range(c.as_str());
+    }
     let table = conn.create_table(TABLE, Arc::clone(&schema), spec)?;
     let started = Instant::now();
     let (mut pending, mut rows, mut total) = (Vec::<RecordBatch>::new(), 0usize, 0usize);
@@ -395,7 +341,7 @@ fn handle(worker: &Worker, mut stream: UnixStream) -> Result<()> {
             send(&mut stream, &json!({"ok": true}))
         }
         "query" => {
-            let sql = expand(req.sql.as_deref().unwrap_or_default())?;
+            let sql = req.sql.unwrap_or_default();
             let meter = conn.usage_meter();
             let before = meter.snapshot();
             // Execution and formatting the rows; not process startup or IPC.
@@ -425,7 +371,12 @@ fn serve() -> Result<()> {
     let sock = state.join("worker.sock");
     let _ = fs::remove_file(&sock);
     let config = configuration()?;
-    let worker = Arc::new(Worker { conn: Mutex::new(connect(&config)?), config });
+    let conn = connect(&config)?;
+    // Untimed, before serving: open the table's metadata (absent before the first load) and set up
+    // the SQL engine. Neither reads table data.
+    let _ = conn.open_table(TABLE);
+    let _ = conn.query_sql("SELECT 1");
+    let worker = Arc::new(Worker { conn: Mutex::new(conn), config });
     let listener = UnixListener::bind(&sock)?;
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -551,7 +502,12 @@ fn version(config: &Config) -> String {
     let storage = config.uri.split_once("://").map(|(s, _)| s).unwrap_or("local");
     let cache = config.cache_dir.as_ref().map(|d| format!("disk cache {d}")).unwrap_or_else(|| "no disk cache".into());
     let build = env::var("INFINO_BUILD").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
-    format!("{build} ({storage}, {cache}, analyzer={})", config.analyzer)
+    format!(
+        "{build} ({storage}, {cache}, analyzer={}, keyword={}, range={})",
+        config.analyzer,
+        config.keyword_columns.join("+"),
+        config.range_columns.join("+")
+    )
 }
 
 fn run() -> Result<()> {
@@ -575,12 +531,6 @@ fn run() -> Result<()> {
         }
         "data-size" => {
             println!("{}", data_size(&configuration()?)?);
-            Ok(())
-        }
-        "expand" => {
-            let mut sql = String::new();
-            std::io::stdin().read_to_string(&mut sql)?;
-            println!("{}", expand(&sql)?);
             Ok(())
         }
         "load" | "query" => {
