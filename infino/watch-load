@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Live load progress: the worker logs appended rows and the optimize step.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+key=$(printf '%s' "$HERE" | shasum -a 256 2>/dev/null | cut -c1-12 || printf '%s' "$HERE" | sha256sum | cut -c1-12)
+exec tail -F "${INFINO_STATE_DIR:-/tmp/searchbench-infino-$(id -u)-$key}/worker.log"
