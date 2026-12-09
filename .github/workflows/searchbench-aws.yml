@@ -10,6 +10,8 @@
 # faster) over their common queries, and compares their answers. At 1B, an Infino-only run
 # compares against the published Datadog BYOC column in runs/hippo-20261105.
 #
+# It runs only when dispatched by hand (Actions → SearchBench on AWS → Run workflow).
+#
 # Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
 # indexes during the run and carries the results from the box to the runner; both are deleted.
 name: SearchBench on AWS
@@ -36,19 +38,13 @@ on:
         description: infino git ref to build (branch, tag or SHA)
         type: string
         default: main
-  pull_request:
-    paths:
-      - .github/aws/**
-      - .github/scripts/compare_engines.mjs
-      - .github/workflows/searchbench-aws.yml
 
 permissions:
   contents: read
 
 concurrency:
-  # A pull request keeps only its latest run; dispatched runs never cancel each other.
-  group: searchbench-aws-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  # Dispatched runs never cancel each other.
+  group: searchbench-aws-${{ github.run_id }}
 
 env:
   RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -56,7 +52,7 @@ env:
   ROUNDS: ${{ inputs.rounds || '3' }}
   ENGINES: ${{ (inputs.engines == 'infino' || inputs.engines == 'datadog-byoc') && inputs.engines || 'datadog-byoc infino' }}
   INFINO_REF: ${{ inputs.infino_ref || 'main' }}
-  SB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  SB_SHA: ${{ github.sha }}
 
 jobs:
   bench:
