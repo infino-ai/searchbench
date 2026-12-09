@@ -65,11 +65,15 @@ records stay apart.
 ## CI comparison with Datadog BYOC
 
 `.github/workflows/searchbench-aws.yml` runs this adapter and [`datadog-byoc/`](../datadog-byoc/README.md)
-on the published run set's machine: each engine on its own AWS m8gd.4xlarge (us-east-1), corpus on
-the local NVMe disk, index on S3, a restart and page-cache drop before every query. Dispatch it with
-a dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines, an infino git ref to build (default
-`main`) and Body's analyzer (default `split_by_non_alpha`). The run summary ranks the engines with
-the results page's geomean over their common queries and compares their answers: the count for a
-count query, else the rows returned. At 1B, an Infino-only run compares against the published
-Datadog BYOC column. `.github/aws/` holds the box script and the launch, wait, fetch and terminate
-steps; every box also powers itself off after a time limit.
+on the published run set's machine: one AWS m8gd.4xlarge (us-east-1) runs both engines one after
+the other, corpus on the local NVMe disk, index on S3, a restart and page-cache drop before every
+query. Dispatch it with a dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines, an infino
+git ref to build (default `main`) and Body's analyzer (default `split_by_non_alpha`). At 1B, an
+Infino-only run compares against the published Datadog BYOC column.
+
+Results stay on the workflow run. The run summary has both engines' geomeans (the results page's,
+over their common queries), load time and size, the median cold-minus-hot cost, Infino / Datadog
+ratios by query shape, the slowest queries hot and cold with their SQL, answers that differ and
+queries an engine did not answer; the artifacts hold the raw results and logs. `.github/aws/` holds
+the box script and the launch, wait, fetch and terminate steps; the box powers itself off after a
+time limit.
