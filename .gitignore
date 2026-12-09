@@ -71,3 +71,6 @@ _site/
 /frontend/node_modules
 
 infino/.data/
+
+infino/worker/target/
+infino/.data/

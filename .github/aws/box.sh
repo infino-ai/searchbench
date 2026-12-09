@@ -88,12 +88,8 @@ if [[ " $ENGINES " == *" infino "* ]]; then
     git -C /mnt/local/infino-src checkout -q "$INFINO_REF"
     mkdir -p "$OUT/infino"
     git -C /mnt/local/infino-src rev-parse HEAD > "$OUT/infino/infino-commit.txt"
-    python3 -m venv /opt/infino-venv
-    /opt/infino-venv/bin/pip install -q 'maturin>=1.7,<2.0'
-    # The toolchain infino pins in rust-toolchain.toml (rustup no longer installs it on first use).
-    (cd /mnt/local/infino-src && rustup toolchain install && /opt/infino-venv/bin/maturin build --release \
-        --manifest-path infino-python/Cargo.toml --out /mnt/local/wheel)
-    /opt/infino-venv/bin/pip install -q /mnt/local/wheel/*.whl pyarrow==24.0.0
+    # The Rust adapter, built against the checkout at the ref.
+    (cd "$SB/infino" && INFINO_SRC=/mnt/local/infino-src ./install)
 fi
 if [[ " $ENGINES " == *" datadog-byoc "* ]]; then
     stage "build the Datadog BYOC ingest client"
@@ -113,7 +109,6 @@ run_engine() {   # $1 engine; runs in a subshell so its settings stay its own
     export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60
     case "$engine" in
         infino)
-            export INFINO_PYTHON=/opt/infino-venv/bin/python
             export INFINO_URI="${INDEX_ROOT}/infino/db" INFINO_ANALYZER
             ;;
         datadog-byoc)

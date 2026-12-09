@@ -1,0 +1,24 @@
+[package]
+name = "infino-searchbench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "SearchBench adapter for Infino: worker, loader and query client in one binary."
+license = "Apache-2.0"
+
+[[bin]]
+name = "infino-searchbench"
+path = "src/main.rs"
+
+[dependencies]
+# Built from an infino checkout: ./install patches this to INFINO_SRC when it is set.
+infino = { git = "https://github.com/infino-ai/infino", branch = "main", features = ["metering"] }
+arrow-cast = "58"
+arrow-select = "58"
+parquet = { version = "58", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "brotli"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = 1

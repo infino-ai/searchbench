@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# The engine is the `infino` Python package (an embedded engine: the worker started by ./start
-# runs it in-process). Pinned with hashes in requirements.txt.
+# Build the adapter binary (worker/) against infino. INFINO_SRC: an infino checkout to build
+# against, e.g. a clone at the ref to bench; unset, the infino commit pinned in worker/Cargo.lock.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-if [[ -z "${INFINO_PYTHON:-}" ]]; then
-    [[ -x "$HERE/.venv/bin/python" ]] || "${SEARCHBENCH_PYTHON:-python3}" -m venv "$HERE/.venv"
-    "$HERE/.venv/bin/python" -m pip install --require-hashes -r "$HERE/requirements.txt"
-fi
-if [[ -z "${INFINO_PYTHON:-}" ]]; then
-    "$HERE/.venv/bin/python" -c 'import infino, pyarrow; assert infino.__version__ == "0.13.5", "expected infino 0.13.5 (requirements.txt)"'
+command -v cargo >/dev/null || { echo "cargo not on PATH (https://rustup.rs)" >&2; exit 1; }
+cd "$HERE/worker"
+# The toolchain worker/rust-toolchain.toml pins (newer rustup does not install it on first use).
+command -v rustup >/dev/null && rustup toolchain install >/dev/null
+if [[ -n "${INFINO_SRC:-}" ]]; then
+    src="$(cd "$INFINO_SRC" && pwd)"
+    # Patching infino to a path rewrites Cargo.lock; keep the committed one as it is.
+    mkdir -p target && cp Cargo.lock target/Cargo.lock.pinned
+    trap 'cp target/Cargo.lock.pinned Cargo.lock' EXIT
+    cargo build --release --config "patch.'https://github.com/infino-ai/infino'.infino.path='${src}'"
+    build="$(git -C "$src" describe --tags --always 2>/dev/null || echo local) $(git -C "$src" rev-parse --short=10 HEAD 2>/dev/null)"
 else
-    # A caller-supplied interpreter may carry an unreleased build: check it imports, not its version.
-    "$INFINO_PYTHON" -c 'import infino, pyarrow; print("infino", infino.__version__)'
+    cargo build --release --locked
+    build="main $(grep -A2 'name = "infino"' Cargo.lock | sed -n 's/.*#\([0-9a-f]\{10\}\).*/\1/p' | head -1)"
 fi
+echo "$build" > target/infino-build.txt
+"$HERE/run" version
 # A local table is rebuilt by ./load; drop a stale one so --index starts clean.
 if [[ -z "${INFINO_URI:-}" ]]; then rm -rf "$HERE/.data"; fi

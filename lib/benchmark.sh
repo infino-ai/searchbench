@@ -247,8 +247,8 @@ parse_timing() {
 
 run_one_query() {
     local query="$1" qnum="$2"
-    local i raw timing rows="-" err_out=""
-    local results=() cpus=()
+    local i raw timing rows="-" err_out="" s3
+    local results=() cpus=() s3s=() s3_seen=no
     local stdout_file
     stdout_file=$(mktemp)
 
@@ -287,15 +287,21 @@ run_one_query() {
             if [[ -z "$rows" ]]; then
                 rows=$(grep -c '' "$stdout_file" 2>/dev/null) || rows=0
             fi
+            # Optional SEARCHBENCH_S3=<gets>,<bytes> stderr tag: the object-store requests and
+            # bytes this try caused, as the adapter counts them.
+            s3=$(printf '%s\n' "$raw" | grep -oE 'SEARCHBENCH_S3=[0-9]+,[0-9]+' | tail -n1 | cut -d= -f2)
+            if [[ -n "$s3" ]]; then s3s+=("[${s3}]"); s3_seen=yes; else s3s+=("null"); fi
         elif rc=$?; [[ "${cap:-0}" -gt 0 && ( $rc -eq 124 || $rc -eq 137 ) ]]; then
             # timeout(1): 124 = SIGTERM at ceiling, 137 = escalated to SIGKILL;
             # either way over the cap. Record the ceiling as latency, not null.
             timing="$cap"
             rows="timeout"
+            s3s+=("null")
             warn "Q${qnum} try ${i}: exceeded ${cap}s — killed; recording ${cap}s (capped)"
         else
             timing="null"
             rows="err"
+            s3s+=("null")
             err_out="$raw"
             printf '%s\n' "$raw" >&2
         fi
@@ -311,6 +317,7 @@ run_one_query() {
         if [[ "$rows" == "timeout" ]]; then
             while (( ${#results[@]} < SEARCHBENCH_TRIES )); do
                 results+=("$SEARCHBENCH_QUERY_TIMEOUT")
+                s3s+=("null")
                 [[ "$SEARCHBENCH_CPU" == on ]] && cpus+=("null")
             done
             warn "Q${qnum}: cap hit on try ${i} — skipping the remaining tries"
@@ -344,6 +351,15 @@ run_one_query() {
         local c="[" k
         for k in "${!cpus[@]}"; do c+="${cpus[$k]}"; [[ "$k" -lt $((${#cpus[@]} - 1)) ]] && c+=","; done
         printf '%s]' "$c" > "$CPU_ROW_FILE"
+    fi
+    if [[ -n "${S3_ROW_FILE:-}" ]]; then
+        if [[ "$s3_seen" == yes ]]; then
+            local t="[" m
+            for m in "${!s3s[@]}"; do t+="${s3s[$m]}"; [[ "$m" -lt $((${#s3s[@]} - 1)) ]] && t+=","; done
+            printf '%s]' "$t" > "$S3_ROW_FILE"
+        else
+            printf 'null' > "$S3_ROW_FILE"
+        fi
     fi
     printf '%s' "$out"
 }
@@ -456,6 +472,8 @@ write_json() {
         printf '  "query_tags": %s'   "$qj"      # no trailing comma; optionals prepend ",\n"
         [[ "$SEARCHBENCH_CPU" == on ]] && \
             printf ',\n  "cpu": %s' "${cpu_json:-[}"$'\n    ]'
+        [[ "${s3_any:-no}" == yes ]] && \
+            printf ',\n  "s3": %s' "${s3_json}"$'\n    ]'
         [[ "$DO_EXPLAIN" == yes ]] && \
             printf ',\n  "explains": %s'         "${explains_json}"$'\n    ]'
         [[ "$DO_EXPLAIN_ANALYZE" == yes ]] && \
@@ -599,6 +617,9 @@ main() {
     local explain_analyzes_json="[" exafirst=1
     local cpu_json="[" cpufirst=1
     CPU_ROW_FILE=$(mktemp)
+    # s3[]: per-try [gets, bytes] from adapters that report them, parallel to result[].
+    local s3_json="[" s3first=1 s3_any=no
+    S3_ROW_FILE=$(mktemp)
     local tg_id="" tg_task="" tg_filter="" tg_freq=""
 
     # Crash-safety: build JSON in .partial.json, rewrite after load and every
@@ -627,6 +648,7 @@ main() {
         log "==> Q${qnum}: ${query:0:80}..."
         local row
         printf 'null' > "$CPU_ROW_FILE"
+        printf 'null' > "$S3_ROW_FILE"
         row=$(run_one_query "$query" "$qnum")
         log "    Q${qnum} runs: $row"
         if [[ "$SEARCHBENCH_CPU" == on ]]; then
@@ -635,6 +657,9 @@ main() {
             [[ $cpufirst -eq 0 ]] && cpu_json+=","
             cpufirst=0; cpu_json+=$'\n        '"$cpurow"
         fi
+        local s3row; s3row=$(cat "$S3_ROW_FILE"); [[ "$s3row" != null ]] && s3_any=yes
+        [[ $s3first -eq 0 ]] && s3_json+=","
+        s3first=0; s3_json+=$'\n        '"$s3row"
         [[ $first -eq 0 ]] && result_json+=","
         first=0
         result_json+=$'\n        '"$row"

@@ -1,12 +1,12 @@
 -- Infino: the 92 queries in Infino SQL (DataFusion), same Q01-Q92 tags and result order as
 -- clickhouse/queries.sql and duckdb-parquet/queries.sql.
--- Body is full-text indexed (analyzer `pattern`, with positions). Terms, AND/OR, phrases and
+-- Body is full-text indexed (analyzer `split_by_non_alpha`, with positions). Terms, AND/OR, phrases and
 -- negation are text_match(Body, query [, mode]) predicates answered from the index; a quoted
 -- query is a phrase. Token patterns: prefix/suffix/infix and the c.che wildcard are an ILIKE
 -- answered from the term dictionary, then a token-boundary regex on those rows; tokens are the
 -- maximal ASCII alphanumeric runs of Body, case folded, as in the other adapters.
--- sb_fuzzy(Body, 'term', d) is expanded by adapter.py into an ILIKE prefilter and one regex
--- over every token within Damerau-Levenshtein distance d (`./adapter.py expand` prints it).
+-- sb_fuzzy(Body, 'term', d) is expanded by the adapter into an ILIKE prefilter and one regex
+-- over every token within Damerau-Levenshtein distance d (`./run expand` prints it).
 -- Top-k (Q33-Q53) is bm25_search / bm25_search_prefix, k = 100; a WHERE on the function ranks
 -- within the rows the predicate keeps (the top 100 among them, not a filtered global top 100).
 -- Unsupported: Q13 (proximity) and Q48-Q49 (fuzzy top-k).
