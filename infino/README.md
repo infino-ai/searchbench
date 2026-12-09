@@ -64,12 +64,12 @@ records stay apart.
 
 ## CI comparison with Datadog BYOC
 
-`.github/workflows/infino-vs-datadog.yml` runs this adapter and [`datadog-byoc/`](../datadog-byoc/README.md)
-on separate GitHub-hosted runners of one class (ubuntu-24.04: 4 vCPU, 16 GiB) over a corpus slice
-(`otel_logs_1m` by default; 100k and 10m on dispatch), restarting each engine before every query so
-try 1 is cold. The run summary ranks the two with the results page's geomean over their common
-queries and compares their answers: the count for a count query, else the rows returned.
-It runs on pull requests that touch either adapter or `lib/`, and on dispatch, where
-`infino_ref` builds any infino branch, tag or SHA instead of the pinned release and
-`infino_analyzer` picks Body's analyzer. Shared runners are noisy: these numbers are a regression
-and correctness check, not the published benchmark.
+`.github/workflows/searchbench-aws.yml` runs this adapter and [`datadog-byoc/`](../datadog-byoc/README.md)
+on the published run set's machine: each engine on its own AWS m8gd.4xlarge (us-east-1), corpus on
+the local NVMe disk, index on S3, a restart and page-cache drop before every query. Dispatch it with
+a dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines, an infino git ref to build (default
+`main`) and Body's analyzer (default `split_by_non_alpha`). The run summary ranks the engines with
+the results page's geomean over their common queries and compares their answers: the count for a
+count query, else the rows returned. At 1B, an Infino-only run compares against the published
+Datadog BYOC column. `.github/aws/` holds the box script and the launch, wait, fetch and terminate
+steps; every box also powers itself off after a time limit.

@@ -91,7 +91,8 @@ for (const id of ids) {
     const ha = hot(a, id), hb = hot(b, id);
     cells.push(ha === null || hb === null || isTimeout(ha) || isTimeout(hb) ? '—' : fmtX((0.01 + ha) / (0.01 + hb)));
   }
-  const rs = engines.map(e => e.answers.get(id) ?? '—');
+  // An answer counts only from a query the engine ran: an unsupported one has no time.
+  const rs = engines.map(e => (hot(e, id) === null ? '—' : e.answers.get(id) ?? '—'));
   const numeric = rs.every(r => /^\d+$/.test(r));
   const agree = numeric ? (rs.every(r => r === rs[0]) ? 'yes' : 'NO') : '—';
   if (agree === 'NO') mismatches.push(id);
@@ -99,7 +100,7 @@ for (const id of ids) {
   lines.push(`| ${cells.join(' | ')} |`);
 }
 
-const compared = ids.filter(id => engines.every(e => /^\d+$/.test(e.answers.get(id) ?? ''))).length;
+const compared = ids.filter(id => engines.every(e => hot(e, id) !== null && /^\d+$/.test(e.answers.get(id) ?? ''))).length;
 out.push(!compared
   ? 'Answers not compared: a results log is missing.'
   : mismatches.length
