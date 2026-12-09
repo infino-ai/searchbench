@@ -4,10 +4,10 @@
 # One box for every engine of the run, so they are compared on the same hardware: the published run
 # set's machine, m8gd.4xlarge (16 vCPU Graviton4, 64 GiB), Ubuntu 24.04 arm64, corpus on the local
 # NVMe instance store, indexes on S3 in us-east-1. The engines run one after another, each alone:
-# lib/benchmark.sh --index, then its containers and local data are removed and the page cache
-# dropped before the next. Results and logs go to s3://__BUCKET__/ci/__RUN_ID__/<engine>/, the
-# indexes are deleted, ok or error goes to the SSM parameter /searchbench/__RUN_ID__, and the box
-# powers off (the instance terminates on shutdown).
+# lib/benchmark.sh --index (round 1), then ROUNDS-1 more query passes, interleaved; between engines
+# their containers and local data are removed and the page cache dropped. Results and logs go to
+# s3://__BUCKET__/ci/__RUN_ID__/<engine>/round<k>/, the indexes are deleted, ok or error goes to the
+# SSM parameter /searchbench/__RUN_ID__, and the box powers off (the instance terminates on shutdown).
 set -Eeuo pipefail
 
 RUN_ID=__RUN_ID__
@@ -18,6 +18,7 @@ INFINO_REF=__INFINO_REF__
 INFINO_ANALYZER=__INFINO_ANALYZER__
 BUCKET=__BUCKET__
 SAFETY_MINUTES=__SAFETY_MINUTES__
+ROUNDS=__ROUNDS__
 
 export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 HOME=/root DEBIAN_FRONTEND=noninteractive
 OUT=/mnt/local/out
@@ -102,10 +103,10 @@ export SEARCHBENCH_PYTHON=/opt/sbvenv/bin/python
 export SEARCHBENCH_DATASET="$DATASET"
 SEARCHBENCH_DATA_DIR="/mnt/local/corpus/${DATASET}" "$SB/lib/download-otel-logs"
 
-run_engine() {   # $1 engine; runs in a subshell so its settings stay its own
-    local engine="$1"
+run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay its own
+    local engine="$1" round="$2"
     export SEARCHBENCH_DATA_DIR=/mnt/local/corpus SEARCHBENCH_SKIP_DOWNLOAD=yes
-    export SEARCHBENCH_RESULTS="$OUT/${engine}/${engine}.json"
+    export SEARCHBENCH_RESULTS="$OUT/${engine}/round${round}/${engine}.json"
     export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60
     case "$engine" in
         infino)
@@ -124,16 +125,19 @@ run_engine() {   # $1 engine; runs in a subshell so its settings stay its own
                 export QW_SPLIT_NUM_DOCS=10000000 QW_MERGE_POLICY=stable_log QW_VALIDATE_DOCS=off
                 export QW_INGEST_QUEUE_MEMORY=32GiB QW_INGEST_QUEUE_DISK=80GiB
             fi
+            # A query-only round serves the loaded index (on S3) from a searcher and metastore node.
+            if (( round > 1 )); then mkdir -p "$QW_DATA_DIR"; touch "$QW_DATA_DIR/.searchbench-loaded"; fi
             ;;
         *) echo "unknown engine: $engine"; return 1 ;;
     esac
-    mkdir -p "$OUT/$engine"
-    env | grep -E '^(SEARCHBENCH_|QW_|INFINO_|AWS_REGION)' | sort > "$OUT/${engine}/environment.txt"
+    mkdir -p "$OUT/$engine/round${round}"
+    env | grep -E '^(SEARCHBENCH_|QW_|INFINO_|AWS_REGION)' | sort > "$OUT/${engine}/round${round}/environment.txt"
     cd "$SB/$engine"
-    ./benchmark.sh --index
+    if (( round == 1 )); then ./benchmark.sh --index; else ./benchmark.sh; fi
 }
 
 # Leave nothing of one engine behind for the next: processes, containers, local data, page cache.
+# The indexes stay on S3 for the next round.
 clean_after() {   # $1 engine
     (cd "$SB/$1" && ./stop) >/dev/null 2>&1 || true
     docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1 || true
@@ -141,13 +145,19 @@ clean_after() {   # $1 engine
     sync; echo 3 > /proc/sys/vm/drop_caches
 }
 
-for engine in $ENGINES; do
-    stage "benchmark ${engine} ${DATASET}"
-    if ( run_engine "$engine" ); then
-        stage "${engine} done"
-    else
-        stage "${engine} FAILED"
-        failed+=" $engine"
-    fi
-    clean_after "$engine"
+# Round 1 loads each engine and queries it; rounds 2..ROUNDS query the loaded indexes again, the
+# engines interleaved, so a slow stretch of S3 falls on both. The CI summary takes each query's
+# per-try median across rounds, as the published run sets do.
+for round in $(seq 1 "$ROUNDS"); do
+    for engine in $ENGINES; do
+        [[ " $failed " == *" $engine "* ]] && continue
+        stage "round ${round}: ${engine} ${DATASET}"
+        if ( run_engine "$engine" "$round" ); then
+            stage "round ${round}: ${engine} done"
+        else
+            stage "round ${round}: ${engine} FAILED"
+            failed+=" $engine"
+        fi
+        clean_after "$engine"
+    done
 done

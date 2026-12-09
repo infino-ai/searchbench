@@ -80,7 +80,9 @@ records stay apart.
 `.github/workflows/searchbench-aws.yml` runs this adapter and [`datadog-byoc/`](../datadog-byoc/README.md)
 on the published run set's machine: one AWS m8gd.4xlarge (us-east-1) runs both engines one after
 the other, corpus on the local NVMe disk, index on S3, a restart and page-cache drop before every
-query. Dispatch it with a dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines, an infino
+query. After the loads, 3 query rounds (the `rounds` input) run with the engines interleaved, and each
+query's per-try median across rounds is reported, as the published run sets do. Dispatch it with a
+dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines, an infino
 git ref to build (default `main`) and Body's analyzer (default `split_by_non_alpha`). At 1B, an
 Infino-only run compares against the published Datadog BYOC column.
 
