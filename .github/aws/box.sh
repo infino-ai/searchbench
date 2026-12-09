@@ -109,6 +109,8 @@ run_engine() {   # $1 engine; runs in a subshell so its settings stay its own
     export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60
     case "$engine" in
         infino)
+            # lib/benchmark.sh --index runs ./install again: build against the same checkout.
+            export INFINO_SRC=/mnt/local/infino-src
             export INFINO_URI="${INDEX_ROOT}/infino/db" INFINO_ANALYZER
             ;;
         datadog-byoc)
