@@ -41,6 +41,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const TABLE: &str = "otel_logs";
+/// Body's analyzer: it splits at every ASCII character outside [A-Za-z0-9] and lowercases, so its
+/// tokens are the bench's.
+const BODY_ANALYZER: &str = "split_by_non_alpha";
 /// The queried columns, as the corpus spells them. The table stores them lowercased: DataFusion
 /// folds unquoted identifiers to lowercase, so queries keep the corpus spelling (Body, ServiceName).
 const COLUMNS: [&str; 7] = ["Timestamp", "TraceId", "SeverityText", "SeverityNumber", "ServiceName", "Body", "ScopeName"];
@@ -65,7 +68,6 @@ struct Config {
     uri: String,
     cache_dir: Option<String>,
     cache_budget_bytes: Option<u64>,
-    analyzer: String,
     append_rows: usize,
     target_superfile_mb: Option<u64>,
     /// Columns given an exact-value (`keyword`) full-text index, lowercased names.
@@ -110,7 +112,6 @@ fn configuration() -> Result<Config> {
         uri,
         cache_dir: env::var("INFINO_CACHE_DIR").ok().filter(|s| !s.is_empty()).map(|s| absolute(&s)),
         cache_budget_bytes: env_num("INFINO_CACHE_BUDGET_BYTES")?,
-        analyzer: env::var("INFINO_ANALYZER").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "split_by_non_alpha".into()),
         append_rows: env_num("INFINO_APPEND_ROWS")?.unwrap_or(4_000_000),
         target_superfile_mb: env_num("INFINO_TARGET_SUPERFILE_MB")?,
         // As Datadog BYOC's index config: ServiceName, SeverityText and ScopeName as exact values
@@ -192,7 +193,7 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
     if conn.list_tables()?.iter().any(|t| t == TABLE) {
         conn.drop_table(TABLE, true)?;
     }
-    let mut spec = IndexSpec::new().fts(FtsField::new("body").analyzer(config.analyzer.as_str()).positions(true));
+    let mut spec = IndexSpec::new().fts(FtsField::new("body").analyzer(BODY_ANALYZER).positions(true));
     for c in &config.keyword_columns {
         spec = spec.fts(FtsField::new(c.as_str()).analyzer("keyword"));
     }
@@ -503,8 +504,7 @@ fn version(config: &Config) -> String {
     let cache = config.cache_dir.as_ref().map(|d| format!("disk cache {d}")).unwrap_or_else(|| "no disk cache".into());
     let build = env::var("INFINO_BUILD").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
     format!(
-        "{build} ({storage}, {cache}, analyzer={}, keyword={}, range={})",
-        config.analyzer,
+        "{build} ({storage}, {cache}, keyword={}, range={})",
         config.keyword_columns.join("+"),
         config.range_columns.join("+")
     )

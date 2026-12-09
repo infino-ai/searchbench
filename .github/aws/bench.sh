@@ -6,7 +6,7 @@
 #   bench.sh fetch <dir>                  move the box's results and logs from S3 to <dir>/<engine>/round<k>/...
 #   bench.sh terminate <instance-id>      terminate the box (idempotent)
 #
-# Env: RUN_ID, ENGINES (space-separated), DATASET, ROUNDS, SB_SHA, INFINO_REF, INFINO_ANALYZER; AWS
+# Env: RUN_ID, ENGINES (space-separated), DATASET, ROUNDS, SB_SHA, INFINO_REF; AWS
 # credentials for us-east-1.
 # DRY_RUN=1 makes launch ask EC2 whether it would succeed, without starting a box.
 set -euo pipefail
@@ -35,11 +35,11 @@ safety_minutes() {
 
 launch() {
     local ud ami
-    : "${RUN_ID:?}" "${ENGINES:?}" "${DATASET:?}" "${ROUNDS:?}" "${SB_SHA:?}" "${INFINO_REF:?}" "${INFINO_ANALYZER:?}"
+    : "${RUN_ID:?}" "${ENGINES:?}" "${DATASET:?}" "${ROUNDS:?}" "${SB_SHA:?}" "${INFINO_REF:?}"
     ud=$(mktemp)
     sed -e "s|__RUN_ID__|${RUN_ID}|g" -e "s|__ENGINES__|${ENGINES}|g" -e "s|__DATASET__|${DATASET}|g" \
         -e "s|__SB_SHA__|${SB_SHA}|g" -e "s|__INFINO_REF__|${INFINO_REF}|g" \
-        -e "s|__INFINO_ANALYZER__|${INFINO_ANALYZER}|g" -e "s|__BUCKET__|${BUCKET}|g" \
+        -e "s|__BUCKET__|${BUCKET}|g" \
         -e "s|__ROUNDS__|${ROUNDS}|g" -e "s|__SAFETY_MINUTES__|$(safety_minutes)|g" "$HERE/box.sh" > "$ud"
     grep -q '__[A-Z_]*__' "$ud" && die "unfilled placeholder in user-data"
     bash -n "$ud" || die "user-data is not valid bash"

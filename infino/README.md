@@ -30,8 +30,8 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
   `INFINO_APPEND_ROWS` (4M) per append, then the table is optimized (merged); `load_time` includes
   both. `./watch-load` follows progress.
 - **Tokens:** the bench's tokens are the maximal ASCII alphanumeric runs of the lowercased Body.
-  `INFINO_ANALYZER` picks Body's analyzer; the default, `split_by_non_alpha`, splits at every
-  ASCII character outside `[A-Za-z0-9]` and lowercases, the same tokens.
+  Body's analyzer is `split_by_non_alpha`: it splits at every ASCII character outside `[A-Za-z0-9]`
+  and lowercases, the same tokens.
 
 ## Queries
 
@@ -68,7 +68,6 @@ records stay apart.
 | `INFINO_URI` | `infino/.data/db` | table root: a path or `s3://…` |
 | `INFINO_CACHE_DIR` | unset | disk cache for object-store reads; unset = no data cache |
 | `INFINO_CACHE_BUDGET_BYTES` | engine default | disk-cache budget |
-| `INFINO_ANALYZER` | `split_by_non_alpha` | Body's analyzer |
 | `INFINO_KEYWORD_COLUMNS` | `servicename,severitytext,scopename` | columns given a `keyword` full-text index |
 | `INFINO_RANGE_COLUMNS` | `timestamp,severitynumber` | columns given a range index |
 | `INFINO_APPEND_ROWS` | 4000000 | rows per append during load |
@@ -82,9 +81,8 @@ on the published run set's machine: one AWS m8gd.4xlarge (us-east-1) runs both e
 the other, corpus on the local NVMe disk, index on S3, a restart and page-cache drop before every
 query. After the loads, 3 query rounds (the `rounds` input) run with the engines interleaved, and each
 query's per-try median across rounds is reported, as the published run sets do. Dispatch it with a
-dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines, an infino
-git ref to build (default `main`) and Body's analyzer (default `split_by_non_alpha`). At 1B, an
-Infino-only run compares against the published Datadog BYOC column.
+dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines and an infino git ref to build (default
+`main`). At 1B, an Infino-only run compares against the published Datadog BYOC column.
 
 Results stay on the workflow run. The run summary has Infino's time relative to Datadog BYOC (×1.00: the
 geomean of the per-query ratios over their common queries; below ×1 Infino is faster), load time and size, the median cold-minus-hot cost, Infino / Datadog

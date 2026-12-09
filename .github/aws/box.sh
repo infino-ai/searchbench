@@ -15,7 +15,6 @@ ENGINES="__ENGINES__"
 DATASET=__DATASET__
 SB_SHA=__SB_SHA__
 INFINO_REF=__INFINO_REF__
-INFINO_ANALYZER=__INFINO_ANALYZER__
 BUCKET=__BUCKET__
 SAFETY_MINUTES=__SAFETY_MINUTES__
 ROUNDS=__ROUNDS__
@@ -112,7 +111,7 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
         infino)
             # lib/benchmark.sh --index runs ./install again: build against the same checkout.
             export INFINO_SRC=/mnt/local/infino-src
-            export INFINO_URI="${INDEX_ROOT}/infino/db" INFINO_ANALYZER
+            export INFINO_URI="${INDEX_ROOT}/infino/db"
             ;;
         datadog-byoc)
             # The published column's ingest path: the Rust client, 16 processes, in-memory indexing.
