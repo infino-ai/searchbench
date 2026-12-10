@@ -42,6 +42,10 @@ on:
         description: infino git ref to build (branch, tag or SHA)
         type: string
         default: main
+      infino_repo:
+        description: GitHub repository the infino ref is in (owner/name), for a branch on a fork
+        type: string
+        default: infino-ai/infino
 
 permissions:
   contents: read
@@ -56,6 +60,7 @@ env:
   ROUNDS: ${{ inputs.rounds || '3' }}
   ENGINES: ${{ inputs.engines == 'both' && 'datadog-byoc infino' || 'infino' }}
   INFINO_REF: ${{ inputs.infino_ref || 'main' }}
+  INFINO_REPO: ${{ inputs.infino_repo || 'infino-ai/infino' }}
   SB_SHA: ${{ github.sha }}
 
 jobs:

@@ -15,6 +15,7 @@ ENGINES="__ENGINES__"
 DATASET=__DATASET__
 SB_SHA=__SB_SHA__
 INFINO_REF=__INFINO_REF__
+INFINO_REPO=__INFINO_REPO__
 BUCKET=__BUCKET__
 SAFETY_MINUTES=__SAFETY_MINUTES__
 ROUNDS=__ROUNDS__
@@ -83,8 +84,8 @@ python3 -m venv /opt/sbvenv
 
 # Builds happen before any engine runs, so no build overlaps a timed load or query.
 if [[ " $ENGINES " == *" infino "* ]]; then
-    stage "build infino ${INFINO_REF}"
-    git clone -q https://github.com/infino-ai/infino.git /mnt/local/infino-src
+    stage "build infino ${INFINO_REPO}@${INFINO_REF}"
+    git clone -q "https://github.com/${INFINO_REPO}.git" /mnt/local/infino-src
     git -C /mnt/local/infino-src checkout -q "$INFINO_REF"
     mkdir -p "$OUT/infino"
     git -C /mnt/local/infino-src rev-parse HEAD > "$OUT/infino/infino-commit.txt"
