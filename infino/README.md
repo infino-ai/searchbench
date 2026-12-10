@@ -76,14 +76,18 @@ records stay apart.
 
 ## CI comparison with Datadog BYOC
 
-`.github/workflows/searchbench-aws.yml` runs this adapter and [`datadog-byoc/`](../datadog-byoc/README.md)
-on the published run set's machine: one AWS m8gd.4xlarge (us-east-1) runs both engines one after
-the other, corpus on the local NVMe disk, index on S3, a restart and page-cache drop before every
-query. After the loads, 3 query rounds (the `rounds` input) run with the engines interleaved, and each
-query's per-try median across rounds is reported, as the published run sets do. It runs only when
-dispatched by hand (Actions → SearchBench on AWS → Run workflow), with a
-dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines and an infino git ref to build (default
-`main`). At 1B, an Infino-only run compares against the published Datadog BYOC column.
+`.github/workflows/searchbench-aws.yml` runs this adapter on the published run set's machine, one
+AWS m8gd.4xlarge (us-east-1), corpus on the local NVMe disk, index on S3, a restart and page-cache
+drop before every query. After the load, 3 query rounds (the `rounds` input) run, and each query's
+per-try median across rounds is reported, as the published run sets do. It runs only when
+dispatched by hand (Actions → SearchBench on AWS → Run workflow), with a dataset (`otel_logs_1m`,
+`10m`, `100m` or `1b`) and an infino git ref to build (default `main`).
+
+By default only Infino runs, compared with the saved Datadog BYOC baseline for the dataset
+([`baselines/`](../baselines/README.md); at 1B the published column). With `engines=both`,
+[`datadog-byoc/`](../datadog-byoc/README.md) runs on the same box too, the engines interleaved round
+by round, and `update_baseline` pushes its results as the dataset's new baseline on a branch to open
+a PR from.
 
 Results stay on the workflow run. Its summary page is the report, headline first: Infino's time
 relative to Datadog BYOC (×1.00; the geomean of the per-query ratios over their common queries,

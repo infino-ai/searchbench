@@ -1,21 +1,20 @@
 # Infino vs Datadog BYOC on the published run set's machine: AWS m8gd.4xlarge, S3, us-east-1.
 #
-# One box runs the engines one after another, each alone (.github/aws/box.sh), so they are compared
-# on the same hardware. Each loads a corpus slice or the full 1B rows with lib/benchmark.sh --index
-# and is queried with a restart and page-cache drop before every query (3 tries, 60 s cap), then
-# ROUNDS-1 more query passes run, the engines interleaved; each query's per-try median across rounds
-# is reported, as the published run sets do. Infino is
-# built on the box from an infino git ref (default main); Datadog BYOC runs its public image with no
-# API key. The run summary gives Infino's time relative to Datadog BYOC (×1.00; below ×1 Infino is
-# faster) over their common queries, and compares their answers. At 1B, an Infino-only run
-# compares against the published Datadog BYOC column in runs/hippo-20261105.
+# By default only Infino runs: built on the box from an infino git ref (default main), it loads a
+# corpus slice or the full 1B rows with lib/benchmark.sh --index and is queried with a restart and
+# page-cache drop before every query (3 tries, 60 s cap), then ROUNDS-1 more query passes; each
+# query's per-try median across rounds is reported, as the published run sets do. It is compared
+# with the saved Datadog BYOC baseline for the dataset (baselines/datadog-byoc/<dataset>/; at 1B the
+# published column in runs/hippo-20261105). With engines=both, Datadog BYOC (its public image, no
+# API key) runs on the same box too, the engines interleaved round by round, and update_baseline
+# pushes its results as the dataset's new baseline on a branch to open a PR from.
 #
 # It runs only when dispatched by hand (Actions → SearchBench on AWS → Run workflow).
 #
 # Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
 # indexes during the run and carries the results from the box to the runner; both are deleted.
 name: SearchBench on AWS
-run-name: SearchBench ${{ inputs.dataset }} · ${{ inputs.engines }} · infino ${{ inputs.infino_ref }} · ${{ inputs.rounds }} rounds
+run-name: SearchBench ${{ inputs.dataset }} · ${{ inputs.engines == 'both' && 'infino + datadog-byoc' || 'infino vs saved datadog-byoc' }} · infino ${{ inputs.infino_ref }} · ${{ inputs.rounds }} rounds
 
 on:
   workflow_dispatch:
@@ -31,10 +30,14 @@ on:
         options: ["3", "1", "5"]
         default: "3"
       engines:
-        description: Engines to run
+        description: Engines to run (infino compares with the saved Datadog BYOC baseline)
         type: choice
-        options: [both, infino, datadog-byoc]
-        default: both
+        options: [infino, both]
+        default: infino
+      update_baseline:
+        description: With both, push the run's Datadog BYOC results as the dataset's new baseline (a branch to open a PR from)
+        type: boolean
+        default: false
       infino_ref:
         description: infino git ref to build (branch, tag or SHA)
         type: string
@@ -51,7 +54,7 @@ env:
   RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
   DATASET: ${{ inputs.dataset || 'otel_logs_1m' }}
   ROUNDS: ${{ inputs.rounds || '3' }}
-  ENGINES: ${{ (inputs.engines == 'infino' || inputs.engines == 'datadog-byoc') && inputs.engines || 'datadog-byoc infino' }}
+  ENGINES: ${{ inputs.engines == 'both' && 'datadog-byoc infino' || 'infino' }}
   INFINO_REF: ${{ inputs.infino_ref || 'main' }}
   SB_SHA: ${{ github.sha }}
 
@@ -99,6 +102,8 @@ jobs:
     needs: bench
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push a baseline branch when update_baseline is set
     steps:
       - uses: actions/checkout@v4
 
@@ -125,14 +130,22 @@ jobs:
         id: report
         run: |
           [[ -f out/infino/infino.json ]] || { echo "::error::no Infino results: see the bench job"; exit 1; }
-          note="One AWS m8gd.4xlarge for both engines (us-east-1), index on S3, engines interleaved."
-          if [[ ! -f out/datadog-byoc/datadog-byoc.json ]]; then
-            if [[ "$DATASET" == otel_logs_1b ]]; then
-              mkdir -p out/datadog-byoc
+          if [[ -f out/datadog-byoc/datadog-byoc.json ]]; then
+            note="One AWS m8gd.4xlarge for both engines (us-east-1), index on S3, engines interleaved."
+          else
+            note="Infino on one AWS m8gd.4xlarge (us-east-1), index on S3."
+            # Infino only: compare with the saved Datadog BYOC baseline for the dataset.
+            saved="baselines/datadog-byoc/${DATASET}"
+            mkdir -p out/datadog-byoc
+            if [[ -f "$saved/datadog-byoc.json" ]]; then
+              cp "$saved/datadog-byoc.json" "$saved/datadog-byoc.results.log" out/datadog-byoc/
+              from=$(node -e "const b=require('./$saved/baseline.json'); console.log(b.saved + ', ' + b.rounds + ' rounds, ' + b.run)")
+              note="$note Datadog BYOC is the saved baseline (${from}), not rerun."
+            elif [[ "$DATASET" == otel_logs_1b ]]; then
               cp runs/hippo-20261105/datadog-byoc/results/*.json out/datadog-byoc/datadog-byoc.json
               note="$note Datadog BYOC is the published column (runs/hippo-20261105), not rerun."
             else
-              echo "::error::no Datadog BYOC results: see the bench job"; exit 1
+              echo "::error::no Datadog BYOC baseline for ${DATASET}: run with engines=both and update_baseline"; exit 1
             fi
           fi
           mkdir -p report
@@ -156,3 +169,20 @@ jobs:
           name: report
           path: report/
           if-no-files-found: ignore
+
+      - name: Save the Datadog BYOC baseline
+        if: inputs.update_baseline && inputs.engines == 'both'
+        run: |
+          [[ -f out/datadog-byoc/round1/datadog-byoc.json ]] || { echo "::error::no Datadog BYOC rounds to save"; exit 1; }
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          .github/scripts/save_baseline.sh out/datadog-byoc "$DATASET" "$run_url" "$ROUNDS"
+          branch="baseline/datadog-byoc-${DATASET}-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "$branch"
+          git add -f "baselines/datadog-byoc/${DATASET}"
+          git commit -q -m "baselines: Datadog BYOC ${DATASET} from run ${GITHUB_RUN_ID}"
+          git push -q origin "$branch"
+          pr="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
+          echo "::notice title=Datadog BYOC baseline::pushed ${branch}; open the PR: ${pr}"
+          printf '\n**Datadog BYOC baseline for %s** pushed to `%s`: [open the PR](%s).\n' "$DATASET" "$branch" "$pr" >> "$GITHUB_STEP_SUMMARY"
