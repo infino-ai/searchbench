@@ -85,9 +85,14 @@ dispatched by hand (Actions → SearchBench on AWS → Run workflow), with a
 dataset (`otel_logs_1m`, `10m`, `100m` or `1b`), the engines and an infino git ref to build (default
 `main`). At 1B, an Infino-only run compares against the published Datadog BYOC column.
 
-Results stay on the workflow run. The run summary has Infino's time relative to Datadog BYOC (×1.00: the
-geomean of the per-query ratios over their common queries; below ×1 Infino is faster), load time and size, the median cold-minus-hot cost, Infino / Datadog
-ratios by query shape, the slowest queries hot and cold with their SQL, answers that differ and
-queries an engine did not answer; the artifacts hold the raw results and logs. `.github/aws/` holds
+Results stay on the workflow run. Its summary page is the report, headline first: Infino's time
+relative to Datadog BYOC (×1.00; the geomean of the per-query ratios over their common queries,
+below ×1 Infino is faster), cold and hot, then where Infino is slower (query shapes and queries)
+and where it is faster, then collapsed details: ratios by query shape, the slowest queries hot and
+cold with their SQL and S3 GETs and bytes, answer differences, unanswered queries, and every query
+with its spread across rounds. The headline is also a notice on the run page. The `report` artifact
+holds `report.md` and `report.json`, the same numbers per query for agents and scripts
+(`gh run download <run id> --repo infino-ai/searchbench -n report`), and both engines' merged
+results. `.github/aws/` holds
 the box script and the launch, wait, fetch and terminate steps; the box powers itself off after a
 time limit.

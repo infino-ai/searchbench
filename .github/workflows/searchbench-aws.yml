@@ -15,6 +15,7 @@
 # Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
 # indexes during the run and carries the results from the box to the runner; both are deleted.
 name: SearchBench on AWS
+run-name: SearchBench ${{ inputs.dataset }} · ${{ inputs.engines }} · infino ${{ inputs.infino_ref }} · ${{ inputs.rounds }} rounds
 
 on:
   workflow_dispatch:
@@ -120,33 +121,38 @@ jobs:
             cp out/$e/round1/$e.results.log out/$e/$e.results.log 2>/dev/null || true
           done
 
-      - name: Compare
+      - name: Report
+        id: report
         run: |
           [[ -f out/infino/infino.json ]] || { echo "::error::no Infino results: see the bench job"; exit 1; }
-          note=""
+          note="One AWS m8gd.4xlarge for both engines (us-east-1), index on S3, engines interleaved."
           if [[ ! -f out/datadog-byoc/datadog-byoc.json ]]; then
             if [[ "$DATASET" == otel_logs_1b ]]; then
               mkdir -p out/datadog-byoc
               cp runs/hippo-20261105/datadog-byoc/results/*.json out/datadog-byoc/datadog-byoc.json
-              note=" Datadog BYOC: the published column (runs/hippo-20261105), not rerun."
+              note="$note Datadog BYOC is the published column (runs/hippo-20261105), not rerun."
             else
               echo "::error::no Datadog BYOC results: see the bench job"; exit 1
             fi
           fi
-          commit=$(cut -c1-10 out/infino/infino-commit.txt 2>/dev/null)
-          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          {
-            echo "Run [${GITHUB_RUN_ID}](${run_url}), $(date -u +%F). Infino \`${INFINO_REF}\` (\`${commit}\`)."
-            echo "${DATASET}, one AWS m8gd.4xlarge for both engines (us-east-1), index on S3. Per-query, per-try median of ${ROUNDS} round(s), the engines interleaved.${note}"
-            echo
-            node .github/scripts/compare_engines.mjs out/infino/infino.json out/datadog-byoc/datadog-byoc.json
-          } > out/comparison.md
-          cat out/comparison.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p report
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+          INFINO_COMMIT="$(cat out/infino/infino-commit.txt 2>/dev/null)" NOTE="$note" \
+          ARTIFACT_HINT="\`gh run download ${GITHUB_RUN_ID} --repo ${GITHUB_REPOSITORY} -n report\`" \
+            node .github/scripts/compare_engines.mjs out/infino/infino.json out/datadog-byoc/datadog-byoc.json \
+              --md report/report.md --json report/report.json
+          cp out/infino/infino.json report/infino.json
+          cp out/datadog-byoc/datadog-byoc.json report/datadog-byoc.json
+          cat report/report.md >> "$GITHUB_STEP_SUMMARY"
+          # The headline as an annotation on the run page, and the page's link in the log.
+          headline=$(head -1 report/report.md | sed 's/^## //')
+          echo "::notice title=SearchBench ${DATASET}::${headline}"
+          echo "Report: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (summary); JSON: gh run download ${GITHUB_RUN_ID} --repo ${GITHUB_REPOSITORY} -n report"
 
-      - name: Upload comparison
+      - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: comparison
-          path: out/comparison.md
+          name: report
+          path: report/
           if-no-files-found: ignore
