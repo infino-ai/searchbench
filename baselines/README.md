@@ -15,3 +15,4 @@ directory; open its PR to adopt it. At 1B, Infino-only runs use the published co
 | dataset | engine | run |
 |---|---|---|
 | otel_logs_1m | Datadog BYOC 0.1.36 | [48362624304](https://github.com/infino-ai/searchbench/actions/runs/48362624304), 3 rounds |
+| otel_logs_10m | Datadog BYOC 0.1.36 | [48455464211](https://github.com/infino-ai/searchbench/actions/runs/48455464211), 3 rounds |
