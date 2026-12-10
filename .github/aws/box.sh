@@ -118,8 +118,10 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
             export QW_STORAGE=s3 QW_S3_ROOT="${INDEX_ROOT}/datadog-byoc" QW_DATA_DIR=/mnt/local/qw-data
             export QW_INGEST=http SEARCHBENCH_LOAD_CLIENT=rust SEARCHBENCH_LOAD_PROCESSES=16
             export QW_ENABLE_IN_MEMORY_INDEXING=true
-            if [[ "$DATASET" == otel_logs_1b ]]; then
-                # The published 1B column's index settings (runs/hippo-20261105/extra/datadog-byoc-c30/run.sh).
+            if [[ "$DATASET" != otel_logs_1m ]]; then
+                # The published 1B column's ingest and index settings
+                # (runs/hippo-20261105/extra/datadog-byoc-c30/run.sh). From 10M up, the defaults'
+                # shard throughput cannot keep up with 16 ingest processes ("no shards available").
                 export QW_MIN_SHARDS=48 QW_SHARD_THROUGHPUT_LIMIT=20mb QW_COMMIT_TIMEOUT_SECS=30
                 export QW_SPLIT_NUM_DOCS=10000000 QW_MERGE_POLICY=stable_log QW_VALIDATE_DOCS=off
                 export QW_INGEST_QUEUE_MEMORY=32GiB QW_INGEST_QUEUE_DISK=80GiB
