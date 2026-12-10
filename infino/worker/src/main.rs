@@ -49,6 +49,9 @@ const BODY_ANALYZER: &str = "split_by_non_alpha";
 const COLUMNS: [&str; 7] = ["Timestamp", "TraceId", "SeverityText", "SeverityNumber", "ServiceName", "Body", "ScopeName"];
 /// Rows per message when streaming a result to the client.
 const ROWS_PER_MESSAGE: usize = 1024;
+/// Optimize passes after the load: enough for the layout to settle (a pass merges every partition's
+/// small superfiles toward the target; a settled table makes a pass a no-op).
+const OPTIMIZE_PASSES: usize = 3;
 /// Rows per batch read from the corpus.
 const READ_BATCH_ROWS: usize = 65_536;
 
@@ -70,6 +73,9 @@ struct Config {
     cache_budget_bytes: Option<u64>,
     append_rows: usize,
     target_superfile_mb: Option<u64>,
+    /// Optimize's fragment-count merge trigger: merge a partition once it holds this many superfiles
+    /// below the target size.
+    min_superfiles_for_merge: u64,
     /// Columns given an exact-value (`keyword`) full-text index, lowercased names.
     keyword_columns: Vec<String>,
     /// Columns given a range index, lowercased names.
@@ -114,6 +120,9 @@ fn configuration() -> Result<Config> {
         cache_budget_bytes: env_num("INFINO_CACHE_BUDGET_BYTES")?,
         append_rows: env_num("INFINO_APPEND_ROWS")?.unwrap_or(4_000_000),
         target_superfile_mb: env_num("INFINO_TARGET_SUPERFILE_MB")?,
+        // 2: optimize merges every partition toward the target size, the settled layout a table
+        // reaches over time; the engine default (50) waits for many small files first.
+        min_superfiles_for_merge: env_num("INFINO_MIN_SUPERFILES_FOR_MERGE")?.unwrap_or(2),
         // As Datadog BYOC's index config: ServiceName, SeverityText and ScopeName as exact values
         // (filters and group keys), Timestamp and SeverityNumber range-queryable.
         keyword_columns: env_list("INFINO_KEYWORD_COLUMNS", "servicename,severitytext,scopename"),
@@ -238,7 +247,13 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
     if let Some(mb) = config.target_superfile_mb {
         settings.target_superfile_size_mb = mb;
     }
-    table.optimize(&OptimizeOptions::compact(settings))?;
+    settings.min_superfiles_for_merge = config.min_superfiles_for_merge;
+    // Until settled: a pass merges what it can; once nothing is left to merge a pass is a no-op.
+    let opts = OptimizeOptions::compact(settings);
+    for pass in 1..=OPTIMIZE_PASSES {
+        table.optimize(&opts)?;
+        println!("optimize pass {pass} done at {:.0} s", started.elapsed().as_secs_f64());
+    }
     println!("optimized in {:.0} s", started.elapsed().as_secs_f64());
     let batches = conn.query_sql(&format!("SELECT count(*) AS n FROM {TABLE}"))?;
     let count = ArrayFormatter::try_new(batches[0].column(0).as_ref(), &FormatOptions::default())?.value(0).to_string();

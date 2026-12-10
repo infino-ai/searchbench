@@ -27,8 +27,9 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
   indexes what Datadog BYOC's `index_config.json` does: Body full-text with positions (phrases);
   ServiceName, SeverityText and ScopeName as exact values (the `keyword` analyzer: filters and group
   keys); Timestamp and SeverityNumber with a range index (windows, `>=`, `ORDER BY Timestamp`). Rows are appended in source order,
-  `INFINO_APPEND_ROWS` (4M) per append, then the table is optimized (merged); `load_time` includes
-  both. `./watch-load` follows progress.
+  `INFINO_APPEND_ROWS` (4M) per append, then the table is optimized until settled: every partition's
+  files below the target size (1 GiB) are merged toward it, not only once 50 have piled up (the
+  engine default). `load_time` includes both. `./watch-load` follows progress.
 - **Tokens:** the bench's tokens are the maximal ASCII alphanumeric runs of the lowercased Body.
   Body's analyzer is `split_by_non_alpha`: it splits at every ASCII character outside `[A-Za-z0-9]`
   and lowercases, the same tokens.
@@ -72,6 +73,7 @@ records stay apart.
 | `INFINO_RANGE_COLUMNS` | `timestamp,severitynumber` | columns given a range index |
 | `INFINO_APPEND_ROWS` | 4000000 | rows per append during load |
 | `INFINO_TARGET_SUPERFILE_MB` | engine default | optimize's target file size |
+| `INFINO_MIN_SUPERFILES_FOR_MERGE` | 2 | optimize merges a partition once it holds this many files below the target |
 | `INFINO_SRC` | unset | infino checkout `./install` builds against; unset, the commit in `worker/Cargo.lock` |
 
 ## CI comparison with Datadog BYOC
