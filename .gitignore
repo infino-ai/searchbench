@@ -74,3 +74,6 @@ infino/.data/
 
 infino/worker/target/
 infino/.data/
+
+# Saved Datadog BYOC baselines (query logs included).
+!baselines/**
