@@ -93,6 +93,7 @@ cold with their SQL and S3 GETs and bytes, answer differences, unanswered querie
 with its spread across rounds. The headline is also a notice on the run page. The `report` artifact
 holds `report.md` and `report.json`, the same numbers per query for agents and scripts
 (`gh run download <run id> --repo infino-ai/searchbench -n report`), and both engines' merged
-results. `.github/aws/` holds
-the box script and the launch, wait, fetch and terminate steps; the box powers itself off after a
-time limit.
+results.
+
+`.github/aws/` holds the box script and the launch, wait, fetch and terminate steps; the box powers
+itself off after a time limit.
