@@ -4,14 +4,13 @@
 -- an engine path. Body is full-text indexed (analyzer `split_by_non_alpha`, with positions), so
 -- its tokens are the bench's: maximal ASCII alphanumeric runs, lowercased.
 -- Terms, AND/OR, phrases and negation are text_match(Body, query [, mode]); a quoted query is a
--- phrase. Prefix, suffix and the c.che wildcard are regexp_like(lower(Body), …) with the bench's
+-- phrase, and `"a b"~N` a phrase with slop N (Lucene's). Prefix, suffix and the c.che wildcard are regexp_like(lower(Body), …) with the bench's
 -- token boundaries; infix is ILIKE '%x%'. Fuzzy is the per-token levenshtein over
 -- unnest(string_to_array(…)) of the lowercased, separator-collapsed Body.
 -- Top-k (Q33-Q53) is bm25_search / bm25_search_prefix, k = 100; a WHERE on the function ranks
 -- within the rows the predicate keeps (the top 100 among them, not a filtered global top 100).
--- Unsupported: Q13 (proximity) and Q48-Q49 (fuzzy top-k).
+-- Fuzzy top-k is a fuzzy term, `word~N`, ranked as Lucene's fuzzy query ranks it.
 
--- Q13 and Q33-Q53 are deliberately unsupported (proximity and BM25).
 -- Q01 task=count filter=term freq=hi
 SELECT count(*) FROM otel_logs WHERE text_match(Body, 'error');
 -- Q02 task=count filter=term freq=lo
@@ -37,7 +36,7 @@ SELECT count(*) FROM otel_logs WHERE text_match(Body, '"failed to place order"')
 -- Q12 task=count filter=phrase freq=lo (phrase, 8 tokens)
 SELECT count(*) FROM otel_logs WHERE text_match(Body, '"post to email service expected 200 got 500"');
 -- Q13 task=count filter=phrase,proximity freq=hi (failed within 2 of order)
-UNSUPPORTED: proximity -- no proximity (slop) query
+SELECT count(*) FROM otel_logs WHERE text_match(Body, '"failed order"~2');
 -- Q14 task=count filter=phrase,or freq=hi (phrase OR term)
 SELECT count(*) FROM otel_logs WHERE text_match(Body, '"failed to place order" charge');
 -- Q15 task=count filter=phrase,and freq=mid (phrase AND term)
@@ -107,9 +106,9 @@ SELECT Timestamp, ServiceName, Body, score FROM bm25_search_prefix('otel_logs', 
 -- Q47 task=top_k filter=prefix freq=hi (charg)
 SELECT Timestamp, ServiceName, Body, score FROM bm25_search_prefix('otel_logs', 'body', 'charg', 100) ORDER BY score DESC LIMIT 100;
 -- Q48 task=top_k filter=fuzzy freq=mid (levenshtein distance 1)
-UNSUPPORTED: top_k fuzzy -- BM25 search takes no fuzzy terms
+SELECT Timestamp, ServiceName, Body, score FROM bm25_search('otel_logs', 'body', 'connection~1', 100) ORDER BY score DESC LIMIT 100;
 -- Q49 task=top_k filter=fuzzy freq=mid (levenshtein distance 2)
-UNSUPPORTED: top_k fuzzy -- BM25 search takes no fuzzy terms
+SELECT Timestamp, ServiceName, Body, score FROM bm25_search('otel_logs', 'body', 'connection~2', 100) ORDER BY score DESC LIMIT 100;
 -- Q50 task=top_k filter=like freq=mid (prefix wildcard conn%)
 SELECT Timestamp, ServiceName, Body, score FROM bm25_search_prefix('otel_logs', 'body', 'conn', 100) ORDER BY score DESC LIMIT 100;
 -- Q51 task=top_k filter=phrase,or freq=hi (phrase OR term)

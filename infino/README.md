@@ -37,12 +37,13 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
 
 `queries.sql`, in plain Infino SQL: each query says what the bench asks, with no prefilter, rewrite
 or shortcut standing in for an engine path, so a slow query is an engine finding.
-89 of 92 run; Q13 (proximity) and Q48–Q49 (fuzzy top-k) are
-unsupported.
+All 92 run.
 
 | shape | Infino |
 |---|---|
 | term, AND, OR, phrase, negation | `text_match(Body, 'a b' [, 'and'])`, a quoted query is a phrase; answered from the index |
+| proximity (Q13) | `text_match(Body, '"failed order"~2')`: a phrase with slop, as Lucene's; answered from the index |
+| fuzzy top-k (Q48–Q49) | `bm25_search(..., 'connection~1', 100)`: a fuzzy term, ranked as Lucene's fuzzy query (top 50 expansions, blended idf, edit boost) |
 | prefix, suffix, `c.che` | `regexp_like(lower(Body), '(^\|[^a-z0-9])charg')`, with the bench's token boundaries; no prefilter |
 | infix | `Body ILIKE '%nnec%'` |
 | fuzzy | per-token `levenshtein` over `unnest(string_to_array(regexp_replace(lower(Body), '[^a-z0-9]+', ' ', 'g'), ' '))`; no prefilter |
