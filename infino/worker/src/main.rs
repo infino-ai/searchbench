@@ -245,6 +245,18 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
     if count != total.to_string() {
         return err(format!("table holds {count} rows, appended {total}"));
     }
+    // Optimize's own sweep keeps unreferenced objects for a day, and the files a commit replaces
+    // are reclaimed minutes after it, so the appended superfiles the compaction merged away would
+    // still sit under the table root when data-size lists it. The load is the table's only writer
+    // and nothing is reading it, so no commit is in flight whose files could look orphaned: sweep
+    // with no safety gap, leaving only what the live manifest references.
+    let report = table.gc(Duration::ZERO)?;
+    println!(
+        "gc deleted {} objects ({:.0} MiB) in {:.0} s",
+        report.objects_deleted,
+        report.bytes_freed as f64 / (1024.0 * 1024.0),
+        started.elapsed().as_secs_f64()
+    );
     Ok(())
 }
 
