@@ -11,8 +11,11 @@ commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `IN
 - `./start` launches one long-lived worker (`infino-searchbench serve`) that holds an Infino connection;
   `./query` sends it SQL over a Unix socket. `./stop` ends it, so the driver's restart before each
   query makes try 1 cold; tries 2 and 3 reuse the connection's in-memory metadata. At start, untimed,
-  the worker opens the table's metadata and runs `SELECT 1` to set up the SQL engine; neither reads
-  table data, as every engine has its metadata open and its query layer up before it serves.
+  the worker opens the table's metadata, runs `SELECT 1` to set up the SQL engine, and runs
+  `SELECT count(*) FROM otel_logs`, a search matching every row: the same as the Datadog BYOC
+  adapter's `./check`, which runs a `match_all` search with `size: 0` after every restart before the
+  driver times the cold query. None reads table data (Infino answers the count from its manifest), as
+  every engine has its metadata open and its query layer up before it serves.
 - **Timing:** the worker times `query_sql` plus formatting the result rows; not process startup
   or the socket round trip.
 - **Object-store requests:** each try also reports the GETs (foreground, background and HEADs;

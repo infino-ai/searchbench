@@ -385,10 +385,13 @@ fn serve() -> Result<()> {
     let _ = fs::remove_file(&sock);
     let config = configuration()?;
     let conn = connect(&config)?;
-    // Untimed, before serving: open the table's metadata (absent before the first load) and set up
-    // the SQL engine. Neither reads table data.
+    // Untimed, before serving: open the table's metadata (absent before the first load), set up
+    // the SQL engine, and run one search of the table that matches every row, as the Datadog BYOC
+    // adapter's readiness check does after every restart (a `match_all` search with `size: 0`)
+    // before the driver times a cold query. None reads table data.
     let _ = conn.open_table(TABLE);
     let _ = conn.query_sql("SELECT 1");
+    let _ = conn.query_sql(&format!("SELECT count(*) FROM {TABLE}"));
     let worker = Arc::new(Worker { conn: Mutex::new(conn), config });
     let listener = UnixListener::bind(&sock)?;
     for stream in listener.incoming() {
