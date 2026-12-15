@@ -12,7 +12,18 @@ if [[ -n "${INFINO_SRC:-}" ]]; then
     # Patching infino to a path rewrites Cargo.lock; keep the committed one as it is.
     mkdir -p target && cp Cargo.lock target/Cargo.lock.pinned
     trap 'cp target/Cargo.lock.pinned Cargo.lock' EXIT
-    cargo build --release --config "patch.'https://github.com/infino-ai/infino'.infino.path='${src}'"
+    patch="patch.'https://github.com/infino-ai/infino'.infino.path='${src}'"
+    # Cargo keeps the locked infino when the checkout's version differs from it, and builds
+    # the pinned commit with only a warning. Resolve infino to the checkout first, and stop if
+    # the lock still names the pinned commit.
+    cargo update --config "$patch" -p infino
+    if grep -A2 '^name = "infino"$' Cargo.lock | grep -q '^source = '; then
+        echo "infino still resolves to the pinned commit, not ${src}" >&2
+        exit 1
+    fi
+    version="$(grep -A1 '^name = "infino"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+    echo "building infino ${version} at $(git -C "$src" rev-parse HEAD 2>/dev/null || echo unknown) from ${src}"
+    cargo build --release --config "$patch"
     build="$(git -C "$src" describe --tags --always 2>/dev/null || echo local) $(git -C "$src" rev-parse --short=10 HEAD 2>/dev/null)"
 else
     cargo build --release --locked
