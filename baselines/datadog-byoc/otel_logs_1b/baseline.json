@@ -1,0 +1,9 @@
+{
+  "dataset": "otel_logs_1b",
+  "engine": "Datadog BYOC",
+  "version": "v0.1.36",
+  "run": "https://github.com/infino-ai/searchbench/actions/runs/49716929695",
+  "saved": "2026-12-16",
+  "rounds": 1,
+  "machine": "AWS m8gd.4xlarge, us-east-1, index on S3"
+}
