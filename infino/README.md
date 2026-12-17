@@ -70,7 +70,7 @@ records stay apart.
 | env | default | |
 |---|---|---|
 | `INFINO_URI` | `infino/.data/db` | table root: a path or `s3://…` |
-| `INFINO_CACHE_DIR` | unset | disk cache for object-store reads; unset = no data cache |
+| `INFINO_CACHE_DIR` | unset | disk cache for object-store reads; unset = no data cache, and only metadata (manifest, footers, page and dictionary indexes) is kept between queries |
 | `INFINO_CACHE_BUDGET_BYTES` | engine default | disk-cache budget |
 | `INFINO_KEYWORD_COLUMNS` | `servicename,severitytext,scopename` | columns given a `keyword` full-text index |
 | `INFINO_RANGE_COLUMNS` | `timestamp,severitynumber` | columns given a range index |

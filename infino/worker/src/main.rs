@@ -31,7 +31,7 @@ use std::{
 
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use infino::{
-    CompactionSettings, ConnectOptions, Connection, FtsField, IndexSpec, OptimizeOptions,
+    CompactionSettings, ConnectOptions, Connection, FtsField, IndexSpec, KeepBetweenQueries, OptimizeOptions,
     arrow_array::RecordBatch,
     arrow_schema::{DataType, Field, Schema},
     connect_with,
@@ -128,6 +128,11 @@ fn connect(config: &Config) -> Result<Connection> {
         if let Some(b) = config.cache_budget_bytes {
             opts = opts.with_cache_budget_bytes(b);
         }
+    } else {
+        // With no data cache, keep only metadata between queries (manifest, footers, page and
+        // dictionary indexes), as the other adapters run with their data caches off: a query
+        // asked again reads its data again.
+        opts = opts.with_keep_between_queries(KeepBetweenQueries::Metadata);
     }
     Ok(connect_with(&config.uri, opts)?)
 }
