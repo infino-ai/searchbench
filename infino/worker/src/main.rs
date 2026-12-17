@@ -31,8 +31,7 @@ use std::{
 
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use infino::{
-    CompactionSettings, ConnectOptions, Connection, FtsField, IndexSpec, KeepBetweenQueries,
-    OptimizeOptions,
+    CompactionSettings, ConnectOptions, Connection, FtsField, IndexSpec, KeepBetweenQueries, OptimizeOptions,
     arrow_array::RecordBatch,
     arrow_schema::{DataType, Field, Schema},
     connect_with,
@@ -47,15 +46,7 @@ const TABLE: &str = "otel_logs";
 const BODY_ANALYZER: &str = "split_by_non_alpha";
 /// The queried columns, as the corpus spells them. The table stores them lowercased: DataFusion
 /// folds unquoted identifiers to lowercase, so queries keep the corpus spelling (Body, ServiceName).
-const COLUMNS: [&str; 7] = [
-    "Timestamp",
-    "TraceId",
-    "SeverityText",
-    "SeverityNumber",
-    "ServiceName",
-    "Body",
-    "ScopeName",
-];
+const COLUMNS: [&str; 7] = ["Timestamp", "TraceId", "SeverityText", "SeverityNumber", "ServiceName", "Body", "ScopeName"];
 /// Rows per message when streaming a result to the client.
 const ROWS_PER_MESSAGE: usize = 1024;
 /// Rows per batch read from the corpus.
@@ -95,27 +86,18 @@ fn env_list(name: &str, default: &str) -> Vec<String> {
 }
 
 fn adapter_dir() -> PathBuf {
-    env::var_os("INFINO_ADAPTER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    env::var_os("INFINO_ADAPTER_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn absolute(p: &str) -> String {
     let path = Path::new(p);
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        env::current_dir().unwrap_or_default().join(path)
-    };
+    let abs = if path.is_absolute() { path.to_path_buf() } else { env::current_dir().unwrap_or_default().join(path) };
     abs.to_string_lossy().into_owned()
 }
 
 fn env_num<T: std::str::FromStr>(name: &str) -> Result<Option<T>> {
     match env::var(name) {
-        Ok(v) if !v.is_empty() => v
-            .parse()
-            .map(Some)
-            .map_err(|_| format!("{name}={v:?} is not a number").into()),
+        Ok(v) if !v.is_empty() => v.parse().map(Some).map_err(|_| format!("{name}={v:?} is not a number").into()),
         _ => Ok(None),
     }
 }
@@ -124,33 +106,17 @@ fn configuration() -> Result<Config> {
     let uri = env::var("INFINO_URI")
         .ok()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            adapter_dir()
-                .join(".data")
-                .join("db")
-                .to_string_lossy()
-                .into_owned()
-        });
-    let uri = if uri.contains("://") {
-        uri
-    } else {
-        absolute(&uri)
-    };
+        .unwrap_or_else(|| adapter_dir().join(".data").join("db").to_string_lossy().into_owned());
+    let uri = if uri.contains("://") { uri } else { absolute(&uri) };
     Ok(Config {
         uri,
-        cache_dir: env::var("INFINO_CACHE_DIR")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .map(|s| absolute(&s)),
+        cache_dir: env::var("INFINO_CACHE_DIR").ok().filter(|s| !s.is_empty()).map(|s| absolute(&s)),
         cache_budget_bytes: env_num("INFINO_CACHE_BUDGET_BYTES")?,
         append_rows: env_num("INFINO_APPEND_ROWS")?.unwrap_or(4_000_000),
         target_superfile_mb: env_num("INFINO_TARGET_SUPERFILE_MB")?,
         // As Datadog BYOC's index config: ServiceName, SeverityText and ScopeName as exact values
         // (filters and group keys), Timestamp and SeverityNumber range-queryable.
-        keyword_columns: env_list(
-            "INFINO_KEYWORD_COLUMNS",
-            "servicename,severitytext,scopename",
-        ),
+        keyword_columns: env_list("INFINO_KEYWORD_COLUMNS", "servicename,severitytext,scopename"),
         range_columns: env_list("INFINO_RANGE_COLUMNS", "timestamp,severitynumber"),
     })
 }
@@ -181,16 +147,8 @@ fn state_dir() -> Result<PathBuf> {
             for b in absolute(&adapter_dir().to_string_lossy()).bytes() {
                 h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
             }
-            let uid = Command::new("id")
-                .arg("-u")
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .unwrap_or_default();
-            PathBuf::from(format!(
-                "/tmp/searchbench-infino-{uid}-{:012x}",
-                h & 0xffff_ffff_ffff
-            ))
+            let uid = Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            PathBuf::from(format!("/tmp/searchbench-infino-{uid}-{:012x}", h & 0xffff_ffff_ffff))
         }
     };
     fs::create_dir_all(&path)?;
@@ -208,11 +166,7 @@ fn source_files() -> Result<Vec<PathBuf>> {
     let root = env::var("SEARCHBENCH_DATA_DIR").map_err(|_| "set SEARCHBENCH_DATA_DIR")?;
     let mut files: Vec<PathBuf> = fs::read_dir(&root)?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("part_") && n.ends_with(".parquet"))
-        })
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("part_") && n.ends_with(".parquet")))
         .collect();
     files.sort();
     if files.is_empty() {
@@ -228,11 +182,7 @@ fn table_schema(source: &Schema, config: &Config) -> Result<Arc<Schema>> {
     for name in COLUMNS {
         let f = source.field_with_name(name)?;
         let fts = name == "Body" || config.keyword_columns.contains(&name.to_lowercase());
-        let dt = if fts {
-            DataType::LargeUtf8
-        } else {
-            f.data_type().clone()
-        };
+        let dt = if fts { DataType::LargeUtf8 } else { f.data_type().clone() };
         fields.push(Field::new(name.to_lowercase(), dt, f.is_nullable()));
     }
     Ok(Arc::new(Schema::new(fields)))
@@ -248,11 +198,7 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
     if conn.list_tables()?.iter().any(|t| t == TABLE) {
         conn.drop_table(TABLE, true)?;
     }
-    let mut spec = IndexSpec::new().fts(
-        FtsField::new("body")
-            .analyzer(BODY_ANALYZER)
-            .positions(true),
-    );
+    let mut spec = IndexSpec::new().fts(FtsField::new("body").analyzer(BODY_ANALYZER).positions(true));
     for c in &config.keyword_columns {
         spec = spec.fts(FtsField::new(c.as_str()).analyzer("keyword"));
     }
@@ -273,17 +219,11 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
     for path in &files {
         let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?;
         let mask = ProjectionMask::columns(builder.parquet_schema(), COLUMNS);
-        for batch in builder
-            .with_projection(mask)
-            .with_batch_size(READ_BATCH_ROWS)
-            .build()?
-        {
+        for batch in builder.with_projection(mask).with_batch_size(READ_BATCH_ROWS).build()? {
             let batch = batch?;
             let mut cols = Vec::with_capacity(COLUMNS.len());
             for (name, field) in COLUMNS.iter().zip(schema.fields()) {
-                let col = batch
-                    .column_by_name(name)
-                    .ok_or_else(|| format!("{} has no column {name}", path.display()))?;
+                let col = batch.column_by_name(name).ok_or_else(|| format!("{} has no column {name}", path.display()))?;
                 cols.push(arrow_cast::cast(col, field.data_type())?);
             }
             let batch = RecordBatch::try_new(Arc::clone(&schema), cols)?;
@@ -293,18 +233,12 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
             if rows >= config.append_rows {
                 flush(&mut pending)?;
                 rows = 0;
-                println!(
-                    "appended {total} rows in {:.0} s",
-                    started.elapsed().as_secs_f64()
-                );
+                println!("appended {total} rows in {:.0} s", started.elapsed().as_secs_f64());
             }
         }
     }
     flush(&mut pending)?;
-    println!(
-        "appended {total} rows in {:.0} s; optimizing",
-        started.elapsed().as_secs_f64()
-    );
+    println!("appended {total} rows in {:.0} s; optimizing", started.elapsed().as_secs_f64());
     let mut settings = CompactionSettings::default();
     if let Some(mb) = config.target_superfile_mb {
         settings.target_superfile_size_mb = mb;
@@ -312,9 +246,7 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
     table.optimize(&OptimizeOptions::compact(settings))?;
     println!("optimized in {:.0} s", started.elapsed().as_secs_f64());
     let batches = conn.query_sql(&format!("SELECT count(*) AS n FROM {TABLE}"))?;
-    let count = ArrayFormatter::try_new(batches[0].column(0).as_ref(), &FormatOptions::default())?
-        .value(0)
-        .to_string();
+    let count = ArrayFormatter::try_new(batches[0].column(0).as_ref(), &FormatOptions::default())?.value(0).to_string();
     if count != total.to_string() {
         return err(format!("table holds {count} rows, appended {total}"));
     }
@@ -336,45 +268,27 @@ fn load(conn: &Connection, config: &Config) -> Result<()> {
 /// Bytes of every object under the table root (data + index).
 fn data_size(config: &Config) -> Result<u64> {
     let size = if let Some(rest) = config.uri.strip_prefix("s3://") {
-        let out = Command::new("aws")
-            .args([
-                "s3",
-                "ls",
-                "--recursive",
-                "--summarize",
-                &format!("s3://{rest}/"),
-            ])
-            .output()?;
+        let out = Command::new("aws").args(["s3", "ls", "--recursive", "--summarize", &format!("s3://{rest}/")]).output()?;
         if !out.status.success() {
             return err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
         String::from_utf8_lossy(&out.stdout)
             .lines()
-            .find_map(|l| {
-                l.trim()
-                    .strip_prefix("Total Size:")
-                    .map(|v| v.trim().parse::<u64>())
-            })
+            .find_map(|l| l.trim().strip_prefix("Total Size:").map(|v| v.trim().parse::<u64>()))
             .transpose()?
             .unwrap_or(0)
     } else if config.uri.contains("://") {
         return err(format!("data-size: unsupported storage {}", config.uri));
     } else {
         fn walk(p: &Path) -> u64 {
-            fs::read_dir(p)
-                .map(|d| {
-                    d.filter_map(|e| e.ok())
-                        .map(|e| {
-                            let m = e.metadata();
-                            match m {
-                                Ok(m) if m.is_dir() => walk(&e.path()),
-                                Ok(m) => m.len(),
-                                Err(_) => 0,
-                            }
-                        })
-                        .sum()
-                })
-                .unwrap_or(0)
+            fs::read_dir(p).map(|d| d.filter_map(|e| e.ok()).map(|e| {
+                let m = e.metadata();
+                match m {
+                    Ok(m) if m.is_dir() => walk(&e.path()),
+                    Ok(m) => m.len(),
+                    Err(_) => 0,
+                }
+            }).sum()).unwrap_or(0)
         }
         walk(Path::new(&config.uri))
     };
@@ -406,22 +320,11 @@ fn format_rows(batches: &[RecordBatch]) -> Result<Vec<String>> {
     let opts = FormatOptions::default().with_null("NULL");
     let mut out = Vec::new();
     for b in batches {
-        let fmts: Vec<ArrayFormatter> = b
-            .columns()
-            .iter()
-            .map(|c| ArrayFormatter::try_new(c.as_ref(), &opts))
-            .collect::<std::result::Result<_, _>>()?;
+        let fmts: Vec<ArrayFormatter> = b.columns().iter().map(|c| ArrayFormatter::try_new(c.as_ref(), &opts)).collect::<std::result::Result<_, _>>()?;
         for r in 0..b.num_rows() {
             let cells: Vec<String> = fmts
                 .iter()
-                .map(|f| {
-                    f.value(r)
-                        .to_string()
-                        .replace('\\', "\\\\")
-                        .replace('\t', "\\t")
-                        .replace('\n', "\\n")
-                        .replace('\r', "\\r")
-                })
+                .map(|f| f.value(r).to_string().replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
                 .collect();
             out.push(cells.join("\t"));
         }
@@ -467,15 +370,12 @@ fn handle(worker: &Worker, mut stream: UnixStream) -> Result<()> {
             for chunk in rows.chunks(ROWS_PER_MESSAGE) {
                 send(&mut stream, &json!({"rows": chunk}))?;
             }
-            send(
-                &mut stream,
-                &json!({
-                    "elapsed": elapsed,
-                    "row_count": rows.len(),
-                    "gets": io.get_count + io.bg_get_count + io.head_count,
-                    "bytes": io.get_bytes + io.bg_get_bytes,
-                }),
-            )
+            send(&mut stream, &json!({
+                "elapsed": elapsed,
+                "row_count": rows.len(),
+                "gets": io.get_count + io.bg_get_count + io.head_count,
+                "bytes": io.get_bytes + io.bg_get_bytes,
+            }))
         }
         other => err(format!("unknown command: {other}")),
     }
@@ -483,13 +383,8 @@ fn handle(worker: &Worker, mut stream: UnixStream) -> Result<()> {
 
 fn serve() -> Result<()> {
     let state = state_dir()?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(state.join("worker.lock"))?;
-    lock.try_lock()
-        .map_err(|_| "another worker holds the lock")?;
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).open(state.join("worker.lock"))?;
+    lock.try_lock().map_err(|_| "another worker holds the lock")?;
     fs::write(state.join("worker.pid"), process::id().to_string())?;
     let sock = state.join("worker.sock");
     let _ = fs::remove_file(&sock);
@@ -502,10 +397,7 @@ fn serve() -> Result<()> {
     let _ = conn.open_table(TABLE);
     let _ = conn.query_sql("SELECT 1");
     let _ = conn.query_sql(&format!("SELECT count(*) FROM {TABLE}"));
-    let worker = Arc::new(Worker {
-        conn: Mutex::new(conn),
-        config,
-    });
+    let worker = Arc::new(Worker { conn: Mutex::new(conn), config });
     let listener = UnixListener::bind(&sock)?;
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -524,19 +416,10 @@ fn serve() -> Result<()> {
 }
 
 /// Send one request; call `on` for every reply line. Fails on an error reply.
-fn rpc(
-    command: &str,
-    config: Option<&Config>,
-    sql: Option<&str>,
-    timeout: Option<Duration>,
-    mut on: impl FnMut(Value) -> Result<()>,
-) -> Result<()> {
+fn rpc(command: &str, config: Option<&Config>, sql: Option<&str>, timeout: Option<Duration>, mut on: impl FnMut(Value) -> Result<()>) -> Result<()> {
     let mut stream = UnixStream::connect(state_dir()?.join("worker.sock"))?;
     stream.set_read_timeout(timeout)?;
-    send(
-        &mut stream,
-        &json!({"command": command, "config": config, "sql": sql}),
-    )?;
+    send(&mut stream, &json!({"command": command, "config": config, "sql": sql}))?;
     for line in BufReader::new(stream).lines() {
         let v: Value = serde_json::from_str(&line?)?;
         if let Some(e) = v.get("error") {
@@ -560,21 +443,11 @@ fn ping() -> Option<Config> {
 /// PID of the worker holding the lock, or None once it is released (process exited).
 fn worker_pid() -> Result<Option<i64>> {
     let state = state_dir()?;
-    let Ok(lock) = OpenOptions::new()
-        .write(true)
-        .open(state.join("worker.lock"))
-    else {
-        return Ok(None);
-    };
+    let Ok(lock) = OpenOptions::new().write(true).open(state.join("worker.lock")) else { return Ok(None) };
     if lock.try_lock().is_ok() {
         return Ok(None);
     }
-    Ok(Some(
-        fs::read_to_string(state.join("worker.pid"))
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(-1),
-    ))
+    Ok(Some(fs::read_to_string(state.join("worker.pid")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(-1)))
 }
 
 /// Stop the worker and return once its process is gone. A query still running (one the driver's
@@ -624,10 +497,7 @@ fn start() -> Result<()> {
         fs::create_dir_all(dir)?;
     }
     let state = state_dir()?;
-    let log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(state.join("worker.log"))?;
+    let log = OpenOptions::new().create(true).append(true).open(state.join("worker.log"))?;
     let mut child = Command::new(env::current_exe()?)
         .arg("serve")
         .stdin(Stdio::null())
@@ -641,35 +511,18 @@ fn start() -> Result<()> {
             return Ok(());
         }
         if child.try_wait()?.is_some() {
-            return err(format!(
-                "worker failed to start; see {}",
-                state.join("worker.log").display()
-            ));
+            return err(format!("worker failed to start; see {}", state.join("worker.log").display()));
         }
         thread::sleep(Duration::from_millis(50));
     }
     let _ = child.kill();
-    err(format!(
-        "worker startup timed out; see {}",
-        state.join("worker.log").display()
-    ))
+    err(format!("worker startup timed out; see {}", state.join("worker.log").display()))
 }
 
 fn version(config: &Config) -> String {
-    let storage = config
-        .uri
-        .split_once("://")
-        .map(|(s, _)| s)
-        .unwrap_or("local");
-    let cache = config
-        .cache_dir
-        .as_ref()
-        .map(|d| format!("disk cache {d}"))
-        .unwrap_or_else(|| "no disk cache".into());
-    let build = env::var("INFINO_BUILD")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "main".into());
+    let storage = config.uri.split_once("://").map(|(s, _)| s).unwrap_or("local");
+    let cache = config.cache_dir.as_ref().map(|d| format!("disk cache {d}")).unwrap_or_else(|| "no disk cache".into());
+    let build = env::var("INFINO_BUILD").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
     format!(
         "{build} ({storage}, {cache}, keyword={}, range={})",
         config.keyword_columns.join("+"),
@@ -678,9 +531,7 @@ fn version(config: &Config) -> String {
 }
 
 fn run() -> Result<()> {
-    let command = env::args()
-        .nth(1)
-        .ok_or("usage: infino-searchbench <command>")?;
+    let command = env::args().nth(1).ok_or("usage: infino-searchbench <command>")?;
     match command.as_str() {
         "serve" => serve(),
         "start" => start(),
