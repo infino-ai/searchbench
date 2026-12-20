@@ -149,7 +149,14 @@ function byShape(key) {
     .map(([k, qs]) => {
       const h = qs.map(id => ratio(hot, id)).filter(v => v !== null);
       const c = qs.map(id => ratio(cold, id)).filter(v => v !== null);
-      return { key: k, queries: qs, compared: h.length, hot_ratio: geomean(h), cold_ratio: geomean(c) };
+      const s3 = qs.filter(id => s3Common.includes(id));
+      const sum = (e, f) => (s3.length ? s3.reduce((a, id) => a + f(e, id), 0) : null);
+      return {
+        key: k, queries: qs, compared: h.length, hot_ratio: geomean(h), cold_ratio: geomean(c),
+        s3_queries: s3.length,
+        hot_gets: { engine: sum(eng, hotGets), baseline: sum(base, hotGets) },
+        hot_bytes: { engine: sum(eng, hotBytes), baseline: sum(base, hotBytes) },
+      };
     })
     .sort((a, b) => (b.hot_ratio ?? 0) - (a.hot_ratio ?? 0));
 }
@@ -271,6 +278,24 @@ for (const s of report.engines) {
 md.push('');
 md.push(`Ratios over the ${H.hot_queries} queries both answered (cold ${H.cold_queries}); GETs and MiB summed over the ` +
   `${H.s3_common_queries} both reported. Answers ${report.answer_differences.length ? `differ on **${report.answer_differences.length}** of ${report.answers_compared}: ${report.answer_differences.join(', ')}` : `agree on all ${report.answers_compared} compared`}.`);
+md.push('');
+
+// By category: each task's geomean ratios and its object-store reads, in the summary itself.
+md.push('### By category');
+md.push('');
+md.push(`| category | queries | hot vs ${B} | cold vs ${B} | hot | hot GETs (${E} / ${B}) | hot MiB (${E} / ${B}) |`);
+md.push('|---|---|---|---|---|---|---|');
+for (const g of report.by_task) {
+  md.push(`| **${g.key}** | ${g.compared} / ${g.queries.length} | ${fmtX(g.hot_ratio)} | ${fmtX(g.cold_ratio)} | ` +
+    `${g.compared ? verdict(g.hot_ratio) : 'not compared'} | ` +
+    `${fmtN(g.hot_gets.engine)} / ${fmtN(g.hot_gets.baseline)} | ${fmtMiB(g.hot_bytes.engine)} / ${fmtMiB(g.hot_bytes.baseline)} |`);
+}
+md.push(`| **all** | ${H.hot_queries} / ${ids.length} | ${fmtX(H.hot_ratio)} | ${fmtX(H.cold_ratio)} | ${verdict(H.hot_ratio)} | ` +
+  `${fmtN(report.engines[0].hot_gets_common)} / ${fmtN(report.engines[1].hot_gets_common)} | ` +
+  `${fmtMiB(report.engines[0].hot_bytes_common)} / ${fmtMiB(report.engines[1].hot_bytes_common)} |`);
+md.push('');
+md.push(`Geomean of the per-query ratios within each category, over the queries both answered (compared / total); below ×1 ${E} is faster. ` +
+  `GETs and MiB summed over the queries both reported.`);
 md.push('');
 
 // Where to improve: the slowest query shapes and queries, hot and cold.
