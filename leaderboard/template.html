@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SearchBench · 1B logs on S3</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --bar: #257de0;
+  --bar-track: #eef4fc;
+  --muted-bar: #c2c2c2;
+  --accent-ink: #1b64be;
+  --good: #006c10;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --bar: #338ced; --bar-track: #1d2733;
+    --muted-bar: #474747; --accent-ink: #84b9f3; --good: #53c556;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --bar: #338ced; --bar-track: #1d2733;
+  --muted-bar: #474747; --accent-ink: #84b9f3; --good: #53c556;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+a { color: var(--accent-ink); }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 64px; }
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 18px; letter-spacing: -0.01em; }
+.brand-mark { width: 22px; height: 22px; display: grid; grid-template-columns: repeat(3, 1fr); align-items: end; gap: 2px; }
+.brand-mark i { display: block; background: var(--bar); border-radius: 2px 2px 0 0; }
+.brand-mark i:nth-child(1) { height: 45%; } .brand-mark i:nth-child(2) { height: 100%; } .brand-mark i:nth-child(3) { height: 70%; }
+.top-links { display: flex; gap: 14px; align-items: center; font-size: 14px; }
+.theme { border: 1px solid var(--grid); background: var(--surface); color: var(--ink-2); border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; margin: 36px 0 8px; font-weight: 650; }
+.lede { color: var(--ink-2); margin: 0 0 24px; max-width: 760px; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 0 0 16px; }
+.seg { display: inline-flex; background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 3px; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--bar); color: #fff; font-weight: 600; }
+.seg-note { color: var(--ink-2); font-size: 13px; }
+.card { background: var(--surface); border: 1px solid var(--grid); border-radius: 12px; padding: 22px 24px; }
+.hero { display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 18px; }
+.hero .k { color: var(--ink-2); font-size: 14px; }
+.hero .v { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.hero .v b { font-weight: 700; }
+.board { margin-top: 4px; }
+.row { display: grid; grid-template-columns: 28px minmax(150px, 220px) 1fr 76px 110px; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--grid); }
+.row:first-child { border-top: 0; }
+.rank { color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; font-size: 14px; }
+.who { line-height: 1.25; min-width: 0; }
+.who .n { font-weight: 600; }
+.who .m { color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track { position: relative; height: 24px; }
+.fill { position: absolute; left: 0; top: 2px; height: 20px; max-width: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; }
+.row.off .fill { background: repeating-linear-gradient(135deg, var(--muted-bar) 0 4px, transparent 4px 8px); }
+.row.off .who .n, .row.off .val .ms { color: var(--ink-2); }
+.track[data-tip] { cursor: default; }
+.val { text-align: right; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.val .ms { font-weight: 600; }
+.ans { text-align: right; font-variant-numeric: tabular-nums; font-size: 14px; }
+.ans .of { color: var(--ink-2); font-size: 12px; }
+.row.head { padding: 0 0 6px; border-top: 0; color: var(--ink-2); font-size: 12px; }
+.row.head > div { text-align: right; }
+.row.head > div:nth-child(2) { text-align: left; }
+.val .x { color: var(--ink-2); font-size: 12px; }
+.val .x.best { color: var(--good); font-weight: 600; }
+.foot { color: var(--ink-2); font-size: 12.5px; margin-top: 12px; }
+h2 { font-size: 19px; margin: 40px 0 6px; letter-spacing: -0.01em; font-weight: 650; }
+.sub { color: var(--ink-2); margin: 0 0 14px; font-size: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.mini h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.mini .meta { color: var(--ink-2); font-size: 12.5px; margin: 2px 0 10px; }
+.mrow { display: grid; grid-template-columns: 92px 1fr 62px 46px; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; }
+.mrow .mn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .track { height: 14px; }
+.mrow .fill { top: 1px; height: 12px; }
+.mrow .mv, .mrow .mx { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.mrow .mx { font-size: 12px; }
+.mrow.first .mv { color: var(--ink); font-weight: 600; }
+.mrow.first .mx { color: var(--good); font-weight: 600; }
+.mrow.off .fill { background: repeating-linear-gradient(135deg, var(--muted-bar) 0 3px, transparent 3px 6px); }
+.mrow.off .mn, .mrow.off .mv, .mrow.off .mx { color: var(--ink-2); font-weight: 400; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { padding: 9px 10px; text-align: right; border-top: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { border-top: 0; color: var(--ink-2); font-weight: 500; font-size: 12.5px; vertical-align: bottom; }
+td { font-variant-numeric: tabular-nums; }
+td.best { font-weight: 650; }
+td .u { color: var(--ink-2); font-size: 12px; }
+.method { columns: 2 320px; column-gap: 32px; color: var(--ink-2); font-size: 13.5px; }
+.method p { margin: 0 0 10px; break-inside: avoid; }
+.method b { color: var(--ink); font-weight: 600; }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.12); max-width: 280px; display: none; }
+#tip .tv { font-weight: 650; font-variant-numeric: tabular-nums; }
+#tip .tl { color: var(--ink-2); }
+@media (max-width: 640px) {
+  .row { grid-template-columns: 22px 1fr 64px 92px; }
+  .row .track { grid-column: 2 / 5; grid-row: 2; }
+  .row.head > div:nth-child(3) { display: none; }
+  h1 { font-size: 24px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>SearchBench</div>
+    <nav class="top-links">
+      <a href="details/">All queries</a>
+      <a id="repo-link" href="https://github.com/infino-ai/searchbench">Runs &amp; code</a>
+      <button class="theme" id="theme" type="button">Dark</button>
+    </nav>
+  </header>
+
+  <h1 id="title">Log search on 1 billion rows in S3</h1>
+  <p class="lede" id="lede"></p>
+
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Run">
+      <button type="button" data-mode="cold" aria-pressed="true">First run</button>
+      <button type="button" data-mode="hot" aria-pressed="false">Repeat run</button>
+    </div>
+    <span class="seg-note" id="mode-note"></span>
+  </div>
+
+  <section class="card">
+    <div class="hero"><div class="k" id="hero-k"></div><div class="v" id="hero-v"></div></div>
+    <div class="board" id="board" role="list"></div>
+    <div class="foot" id="board-foot"></div>
+  </section>
+
+  <h2>By kind of query</h2>
+  <p class="sub">The typical query in each group. Counts, group-bys and recent logs are the common queries above; ranked search and joins compare the engines that answer them.</p>
+  <div class="grid" id="cats"></div>
+
+  <h2>What it costs to answer</h2>
+  <p class="sub" id="cost-sub"></p>
+  <div class="card tablewrap"><table id="cost"></table></div>
+
+  <h2>How it is measured</h2>
+  <div class="method" id="method"></div>
+</div>
+<div id="tip" role="tooltip"></div>
+<script>const DATA = /*__DATA__*/null;</script>
+<script>
+(function () {
+  const $ = s => document.querySelector(s);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const gm = xs => Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length);
+  const ms = s => { const v = s * 1000; return v >= 10000 ? (v / 1000).toFixed(1) + ' s' : Math.round(v).toLocaleString('en-US') + ' ms'; };
+  // Times relative to the baseline column (×1.00); below 1 is faster than it.
+  const rel = r => '×' + (r < 10 ? r.toFixed(2) : r < 100 ? r.toFixed(1) : Math.round(r));
+  const relWords = (r, base) => Math.abs(r - 1) < 0.005 ? 'the baseline' : r < 1 ? `${(1 / r).toFixed(1)}× faster than ${base}` : `${r < 10 ? r.toFixed(1) : Math.round(r)}× slower than ${base}`;
+  const bytes = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
+  const compact = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : Math.round(n).toLocaleString('en-US');
+  const secs = s => s >= 3600 ? (s / 3600).toFixed(1) + ' h' : s >= 60 ? Math.round(s / 60) + ' min' : s.toFixed(0) + ' s';
+
+  const E = DATA.engines;
+  const totalQ = Object.keys(DATA.tasks).length;
+  // A query counts as answered when its first run finished within the engine's timeout cap.
+  const answered = e => Object.values(e.queries).filter(q => typeof q.cold === 'number' && q.cold < (e.cap || 60)).length;
+  const ranked = E.filter(e => e.ranked);
+  const baseline = ranked.find(e => /^Datadog BYOC/.test(e.name)) || null;
+  const baseName = baseline ? baseline.name.replace(/\s+[\d.]+$/, '') : '';
+  const common = DATA.common;
+  const tip = $('#tip');
+  const showTip = (ev, lines) => {
+    tip.replaceChildren(...lines.map(([v, l]) => { const d = el('div'); d.append(el('span', 'tv', v), el('span', 'tl', l ? '  ' + l : '')); return d; }));
+    tip.style.display = 'block';
+    const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8), y = ev.clientY + 14;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  };
+  const hideTip = () => { tip.style.display = 'none'; };
+  const hoverable = (node, lines) => {
+    node.tabIndex = 0;
+    node.addEventListener('pointermove', ev => showTip(ev, lines));
+    node.addEventListener('pointerleave', hideTip);
+    node.addEventListener('focus', () => { const r = node.getBoundingClientRect(); showTip({ clientX: r.right, clientY: r.top }, lines); });
+    node.addEventListener('blur', hideTip);
+  };
+
+  // Lede: the protocol in one sentence.
+  $('#lede').textContent = `${Object.keys(DATA.tasks).length} search and analytics queries over ${DATA.dataset}, ranked on the ${common.length} that every engine answers. ` +
+    'Each engine on its own 16-core AWS machine (m8gd.4xlarge, us-east-1), index and data in S3, ' +
+    'restarted with every cache cleared before each query. Shorter time wins.';
+
+  let mode = 'cold';
+  // Typical time = the geomean over a set of queries; an engine counts in a mode unless its hot runs read a local cache.
+  const typical = (e, ids, m) => gm(ids.map(id => e.queries[id][m]));
+  const comparable = (e, m) => !(m === 'hot' && e.hotFromLocalCache);
+
+  function render() {
+    document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    $('#mode-note').textContent = mode === 'cold'
+      ? 'The first run of each query after the restart: everything comes from S3.'
+      : 'The faster of two repeat runs right after it, still with data caches off.';
+
+    // Leaderboard.
+    const rows = ranked.map(e => ({ e, t: typical(e, common, mode), ok: comparable(e, mode) }));
+    const live = rows.filter(r => r.ok).sort((a, b) => a.t - b.t);
+    const off = rows.filter(r => !r.ok);
+    const best = live[0].t;
+    const baseT = baseline && comparable(baseline, mode) ? typical(baseline, common, mode) : best;
+    const maxT = Math.max(...rows.map(r => r.t));
+    const board = $('#board');
+    board.replaceChildren();
+    const head = el('div', 'row head');
+    head.append(el('div'), el('div', null, 'Engine'), el('div'), el('div', null, 'Answers'), el('div', null, 'Typical query'));
+    board.append(head);
+    [...live, ...off].forEach((r, i) => {
+      const row = el('div', 'row' + (r.ok ? '' : ' off'));
+      row.setAttribute('role', 'listitem');
+      row.append(el('div', 'rank', r.ok ? String(i + 1) : '–'));
+      const who = el('div', 'who');
+      who.append(el('div', 'n', r.e.name), el('div', 'm', r.ok ? r.e.display.split(' · ').slice(1, 3).join(' · ') : 'hot runs read a local cache'));
+      row.append(who);
+      const track = el('div', 'track');
+      const fill = el('div', 'fill');
+      fill.style.width = (100 * r.t / maxT).toFixed(2) + '%';
+      track.append(fill);
+      hoverable(track, [[ms(r.t), 'typical query'], [rel(r.t / baseT), r.ok ? relWords(r.t / baseT, baseName) : 'not ranked: local cache'], [String(common.length), 'queries']]);
+      row.append(track);
+      const ans = el('div', 'ans'), n = answered(r.e);
+      ans.append(String(n), el('span', 'of', ` / ${totalQ}`));
+      hoverable(ans, [[`${n} of ${totalQ}`, 'queries answered'], [n === totalQ ? 'every query' : `${totalQ - n} unsupported or failed`, '']]);
+      row.append(ans);
+      const val = el('div', 'val');
+      val.append(el('div', 'ms', ms(r.t)), el('div', 'x' + (r.ok && i === 0 ? ' best' : ''), r.ok ? rel(r.t / baseT) : 'local cache'));
+      row.append(val);
+      board.append(row);
+    });
+    const w = live[0], s = live[1];
+    $('#hero-k').textContent = mode === 'cold' ? 'Typical query, first run' : 'Typical query, repeat run';
+    const v = $('#hero-v'); v.replaceChildren();
+    v.append(el('b', null, w.e.name), ` answers in ${ms(w.t)}`);
+    if (s) v.append(`, ${(s.t / w.t).toFixed(1)}× faster than ${s.e.name} (${ms(s.t)}).`);
+    const unranked = E.filter(e => !e.ranked);
+    $('#board-foot').textContent = `Answers: how many of the ${totalQ} benchmark queries the engine runs. ` + 'Bar length is time: a shorter bar is faster.' + (baseline ? ` ×1.00 = ${baseName}; below 1 is faster.` : '') + ' Typical query = geometric mean of the ' +
+      `${common.length} queries every ranked engine answers.` +
+      (unranked.length ? ' Not ranked: ' + unranked.map(e => `${e.name} (ran with a ${e.cap} s timeout, 10× the others')`).join(', ') + '.' : '');
+
+    // Categories.
+    const cats = [
+      { title: 'Counts', task: 'count', from: common, note: 'how many logs match' },
+      { title: 'Group-bys', task: 'group_by', from: common, note: 'matches broken down by a field' },
+      { title: 'Recent logs', task: 'recent', from: common, note: 'the latest 100 matches in a time window' },
+      { title: 'Ranked search', task: 'top_k', note: 'the 100 best matches by BM25 relevance' },
+      { title: 'Joins', task: 'join', note: 'logs joined with other logs by trace' },
+    ];
+    const box = $('#cats'); box.replaceChildren();
+    for (const c of cats) {
+      const ids0 = Object.keys(DATA.tasks).filter(id => DATA.tasks[id] === c.task && (!c.from || c.from.includes(id)));
+      if (!ids0.length) continue;
+      // Engines that answer most of the group; the comparison is over the queries all of them answer.
+      let cols = ranked.filter(e => ids0.filter(id => e.queries[id] && typeof e.queries[id].hot === 'number').length * 2 > ids0.length);
+      let ids = ids0.filter(id => cols.every(e => e.queries[id] && typeof e.queries[id].hot === 'number'));
+      if (cols.length < 2 || !ids.length) continue;
+      const missing = ranked.filter(e => !cols.includes(e)).map(e => e.name);
+      const vals = cols.map(e => ({ e, t: typical(e, ids, mode), ok: comparable(e, mode) }));
+      const okv = vals.filter(x => x.ok).sort((a, b) => a.t - b.t);
+      const bestc = okv[0].t;
+      const basec = baseline && cols.includes(baseline) && comparable(baseline, mode) ? typical(baseline, ids, mode) : null;
+      const maxc = Math.max(...vals.map(x => x.t));
+      const card = el('div', 'card mini');
+      card.append(el('h3', null, c.title));
+      card.append(el('div', 'meta', `${c.note} · ${ids.length} quer${ids.length === 1 ? 'y' : 'ies'}` + (missing.length ? ` · not supported by ${missing.join(', ')}` : '')));
+      [...okv, ...vals.filter(x => !x.ok)].forEach((x, i) => {
+        const r = el('div', 'mrow' + (x.ok && i === 0 ? ' first' : '') + (x.ok ? '' : ' off'));
+        r.append(el('div', 'mn', x.e.name.replace(/\s+[\d.]+$/, '')));
+        const tr = el('div', 'track'), f = el('div', 'fill');
+        f.style.width = (100 * x.t / maxc).toFixed(2) + '%';
+        tr.append(f);
+        hoverable(tr, [[ms(x.t), x.e.name], basec ? [rel(x.t / basec), x.ok ? relWords(x.t / basec, baseName) : 'local cache, not ranked'] : [x.ok ? '' : 'local cache, not ranked', '']]);
+        r.append(tr, el('div', 'mv', ms(x.t)), el('div', 'mx', basec ? rel(x.t / basec) : ''));
+        card.append(r);
+      });
+      box.append(card);
+    }
+  }
+
+  // Resources over the common queries, first run.
+  function renderCost() {
+    $('#cost-sub').textContent = `Over the ${common.length} common queries on their first run, and for loading the 1B rows. Lower is better; the best in each column is bold.`;
+    const cols = [
+      { h: 'S3 GETs', f: e => common.reduce((s, id) => s + (e.queries[id].gets ?? NaN), 0), fmt: compact },
+      { h: 'Downloaded from S3', f: e => common.reduce((s, id) => s + (e.queries[id].bytes ?? NaN), 0), fmt: bytes },
+      { h: 'Query CPU', f: e => common.reduce((s, id) => s + (e.queries[id].cpu ?? NaN), 0), fmt: v => Math.round(v).toLocaleString('en-US') + ' s' },
+      { h: 'Stored in S3', f: e => e.dataSize, fmt: bytes },
+      { h: 'Load time', f: e => e.loadTime, fmt: secs },
+      { h: 'Load CPU', f: e => e.loadCpu, fmt: v => (v / 3600).toFixed(1) + ' CPU-h' },
+    ];
+    const t = $('#cost'); t.replaceChildren();
+    const thead = el('thead'), hr = el('tr');
+    hr.append(el('th', null, 'Engine'));
+    cols.forEach(c => hr.append(el('th', null, c.h)));
+    thead.append(hr);
+    const tbody = el('tbody');
+    const order = [...ranked].sort((a, b) => typical(a, common, 'cold') - typical(b, common, 'cold'));
+    const vals = cols.map(c => order.map(e => { const v = c.f(e); return Number.isFinite(v) && v > 0 ? v : null; }));
+    const mins = vals.map(vs => Math.min(...vs.filter(v => v != null)));
+    order.forEach((e, r) => {
+      const tr = el('tr');
+      const name = el('td'); name.append(el('div', null, e.name));
+      if (e.units) name.append(el('span', 'u', `${e.units.count.toLocaleString('en-US')} ${e.units.unit}`));
+      tr.append(name);
+      cols.forEach((c, i) => {
+        const v = vals[i][r];
+        tr.append(el('td', v != null && v === mins[i] ? 'best' : '', v == null ? '—' : c.fmt(v)));
+      });
+      tbody.append(tr);
+    });
+    t.append(thead, tbody);
+  }
+
+  function renderMethod() {
+    const m = $('#method'); m.replaceChildren();
+    const p = (b, rest) => { const n = el('p'); if (b) n.append(el('b', null, b + ' ')); n.append(rest); m.append(n); };
+    p('The benchmark.', 'SearchBench: 92 search and analytics queries over 1 billion OpenTelemetry log rows (TextBench-derived). ' +
+      `The ranking uses the ${common.length} queries every ranked engine answers: counts, group-bys and recent logs.`);
+    p('The machine.', 'One AWS m8gd.4xlarge per engine (16 vCPU Graviton4, 64 GiB), us-east-1, with the index and data in S3.');
+    p('Cold and hot.', 'Before every query the engine is restarted and the OS page cache dropped. The first run is cold; ' +
+      'two repeat runs follow, and the faster counts as hot. Result and data caches are off in every engine; metadata caches stay on.');
+    p('Rounds.', 'Three rounds per engine; each query takes its median across rounds, then the geometric mean over the queries. ' +
+      'Each engine ran on its own machine on its own date.');
+    const os = E.filter(e => e.hotFromLocalCache).map(e => e.name);
+    if (os.length) p('Not comparable hot.', `${os.join(', ')}: its hot runs read its local file cache (no S3 requests), so it is ranked on first runs only.`);
+    const capped = E.filter(e => !e.ranked).map(e => `${e.name} ran with a ${e.cap} s timeout`);
+    if (capped.length) p('Not ranked.', capped.join('; ') + ', ten times the 60 s cap of the others.');
+    p('Columns.', DATA.engines.map(e => `${e.name}: ${e.date}`).join(' · ') + '. Every setting, result file and the per-query table are in the repository.');
+  }
+
+  document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; render(); }));
+  const themeBtn = $('#theme');
+  const setThemeLabel = () => { const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches); themeBtn.textContent = dark ? 'Light' : 'Dark'; };
+  themeBtn.addEventListener('click', () => { const dark = themeBtn.textContent === 'Dark'; document.documentElement.dataset.theme = dark ? 'dark' : 'light'; setThemeLabel(); });
+  setThemeLabel();
+  const params = new URLSearchParams(location.search);
+  if (params.get('run') === 'hot') mode = 'hot';
+  render(); renderCost(); renderMethod();
+})();
+</script>
+</body>
+</html>

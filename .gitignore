@@ -71,9 +71,9 @@ _site/
 /frontend/node_modules
 
 infino/.data/
-
 infino/worker/target/
-infino/.data/
+infino-main/.data/
+infino-main/worker/target/
 
 # Saved Datadog BYOC baselines (query logs included).
 !baselines/**

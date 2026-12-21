@@ -2132,8 +2132,9 @@ dependencies = [
 
 [[package]]
 name = "infino"
-version = "0.13.6"
-source = "git+https://github.com/infino-ai/infino?branch=main#10d8797b5f3e37a72566195eb8fd8960951efe2d"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ab31d7b0b6226a8148ad85453176e30d0245f81dcb5b27d1849b84f90221aa0"
 dependencies = [
  "apache-avro",
  "arc-swap",
@@ -2157,6 +2158,7 @@ dependencies = [
  "figment",
  "fs4",
  "futures",
+ "libc",
  "libmimalloc-sys",
  "memmap2",
  "memory-stats",

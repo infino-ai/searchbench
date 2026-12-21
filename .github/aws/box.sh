@@ -84,13 +84,20 @@ python3 -m venv /opt/sbvenv
 
 # Builds happen before any engine runs, so no build overlaps a timed load or query.
 if [[ " $ENGINES " == *" infino "* ]]; then
+    stage "build infino: the published release"
+    mkdir -p "$OUT/infino"
+    # The release adapter: the crates.io version its Cargo.lock pins.
+    (cd "$SB/infino" && ./install)
+    cp "$SB/infino/worker/target/infino-build.txt" "$OUT/infino/infino-commit.txt"
+fi
+if [[ " $ENGINES " == *" infino-main "* ]]; then
     stage "build infino ${INFINO_REPO}@${INFINO_REF}"
     git clone -q "https://github.com/${INFINO_REPO}.git" /mnt/local/infino-src
     git -C /mnt/local/infino-src checkout -q "$INFINO_REF"
-    mkdir -p "$OUT/infino"
-    git -C /mnt/local/infino-src rev-parse HEAD > "$OUT/infino/infino-commit.txt"
-    # The Rust adapter, built against the checkout at the ref.
-    (cd "$SB/infino" && INFINO_SRC=/mnt/local/infino-src ./install)
+    mkdir -p "$OUT/infino-main"
+    git -C /mnt/local/infino-src rev-parse HEAD > "$OUT/infino-main/infino-commit.txt"
+    # The infino-main adapter, built against the checkout at the ref.
+    (cd "$SB/infino-main" && INFINO_SRC=/mnt/local/infino-src ./install)
 fi
 if [[ " $ENGINES " == *" datadog-byoc "* ]]; then
     stage "build the Datadog BYOC ingest client"
@@ -107,12 +114,16 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
     local engine="$1" round="$2"
     export SEARCHBENCH_DATA_DIR=/mnt/local/corpus SEARCHBENCH_SKIP_DOWNLOAD=yes
     export SEARCHBENCH_RESULTS="$OUT/${engine}/round${round}/${engine}.json"
-    export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60
+    # CPU seconds per try and for the load, as the published columns record them.
+    export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60 SEARCHBENCH_CPU=on
     case "$engine" in
         infino)
+            export INFINO_URI="${INDEX_ROOT}/infino/db"
+            ;;
+        infino-main)
             # lib/benchmark.sh --index runs ./install again: build against the same checkout.
             export INFINO_SRC=/mnt/local/infino-src
-            export INFINO_URI="${INDEX_ROOT}/infino/db"
+            export INFINO_URI="${INDEX_ROOT}/infino-main/db"
             ;;
         datadog-byoc)
             # The published column's ingest path: the Rust client, 16 processes, in-memory indexing.
@@ -143,7 +154,7 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
 clean_after() {   # $1 engine
     (cd "$SB/$1" && ./stop) >/dev/null 2>&1 || true
     docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1 || true
-    rm -rf /mnt/local/qw-data "$SB/infino/.data"
+    rm -rf /mnt/local/qw-data "$SB/infino/.data" "$SB/infino-main/.data"
     sync; echo 3 > /proc/sys/vm/drop_caches
 }
 

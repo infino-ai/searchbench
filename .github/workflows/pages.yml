@@ -1,0 +1,45 @@
+# The results pages on GitHub Pages, rebuilt when the runs or the pages change on main: the
+# leaderboard at the root (leaderboard/, over the run set leaderboard/run-set names) and every run
+# set's per-query table under details/ (frontend/build_site.mjs).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['runs/**', 'frontend/**', 'leaderboard/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the pages
+        run: |
+          node frontend/build_site.mjs _site/details
+          node leaderboard/build.mjs "runs/$(cat leaderboard/run-set)" _site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
