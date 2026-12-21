@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Merge several rounds of one engine's driver results into one, as the published run sets do: each
-// query's time on each try is the median across rounds, and so are its object-store GETs and bytes.
+// query's time on each try is the median across rounds, and so are its object-store GETs and bytes
+// and its CPU seconds.
 //
 //   node .github/scripts/merge_rounds.mjs <out.json> <round1.json> <round2.json>...
 //
@@ -46,6 +47,12 @@ if (rounds.some(r => Array.isArray(r.s3))) {
       const bytes = median(at.map(v => (Array.isArray(v) ? v[1] : null)));
       return gets === null || bytes === null ? null : [Math.round(gets), Math.round(bytes)];
     });
+  });
+}
+if (rounds.some(r => Array.isArray(r.cpu))) {
+  merged.cpu = ids.map((_, q) => {
+    const tries = Math.max(...rounds.map(r => ((r.cpu || [])[q] || []).length), 0);
+    return Array.from({ length: tries }, (_, t) => median(rounds.map(r => ((r.cpu || [])[q] || [])[t])));
   });
 }
 const hotOf = tries => {
