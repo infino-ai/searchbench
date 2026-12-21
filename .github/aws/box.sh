@@ -113,7 +113,8 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
     local engine="$1" round="$2"
     export SEARCHBENCH_DATA_DIR=/mnt/local/corpus SEARCHBENCH_SKIP_DOWNLOAD=yes
     export SEARCHBENCH_RESULTS="$OUT/${engine}/round${round}/${engine}.json"
-    export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60
+    # CPU seconds per try and for the load, as the published columns record them.
+    export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60 SEARCHBENCH_CPU=on
     case "$engine" in
         infino)
             # lib/benchmark.sh --index runs ./install again: build against the same checkout
