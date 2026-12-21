@@ -26,7 +26,8 @@ long-lived worker, the loader and the query client. `./install` builds it agains
   the engine reads object storage directly and caches no data on disk, so every try reads the
   store. With one, the cache is emptied on every `./start` (set `INFINO_KEEP_CACHE=yes` to keep it).
 - **Load:** the seven columns the queries read (Timestamp, TraceId, SeverityText, SeverityNumber,
-  ServiceName, Body, ScopeName); the three map-typed attribute columns are not loaded. The table
+  ServiceName, Body, ScopeName) of the corpus's fifteen. The other eight (SpanId, TraceFlags,
+  ResourceSchemaUrl, ScopeSchemaUrl, ScopeVersion and the three attribute maps) are not loaded. The table
   indexes what Datadog BYOC's `index_config.json` does: Body full-text with positions (phrases);
   ServiceName, SeverityText and ScopeName as exact values (the `keyword` analyzer: filters and group
   keys); Timestamp and SeverityNumber with a range index (windows, `>=`, `ORDER BY Timestamp`). Rows are appended in source order,

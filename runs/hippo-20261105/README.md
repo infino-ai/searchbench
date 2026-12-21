@@ -134,7 +134,8 @@ result and chunk caches off (persisted TSDB index metadata cached).
 Infino 1.2.1, the published crate, through [`infino/`](../../infino/README.md) (`worker/Cargo.lock` pins it). The
 table indexes what the Datadog BYOC column's index config does: Body full-text with positions; ServiceName,
 SeverityText and ScopeName as exact values; Timestamp and SeverityNumber with a range index. It loads the seven
-columns the queries read; the three attribute maps are not loaded, which makes its load time and size not fully
+columns the queries read, of the corpus's fifteen; the other eight (SpanId, TraceFlags, the two schema URLs,
+ScopeVersion and the three attribute maps) are not loaded, which makes its load time and size not fully
 like-for-like with the other columns.
 
 - **Load:** 2,252 s, rows appended in source order (4M per append) and then optimized, 78 files, 67.1 GiB on S3.
