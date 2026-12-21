@@ -209,7 +209,7 @@ td .u { color: var(--ink-2); font-size: 12px; }
       row.setAttribute('role', 'listitem');
       row.append(el('div', 'rank', r.ok ? String(i + 1) : '–'));
       const who = el('div', 'who');
-      who.append(el('div', 'n', r.e.name), el('div', 'm', r.ok ? r.e.display.split(' · ').slice(1, 3).join(' · ') : 'hot runs read its local file cache: not ranked'));
+      who.append(el('div', 'n', r.e.name), el('div', 'm', r.ok ? r.e.display.split(' · ').slice(1, 3).join(' · ') : 'hot runs read a local cache'));
       row.append(who);
       const track = el('div', 'track');
       const fill = el('div', 'fill');
