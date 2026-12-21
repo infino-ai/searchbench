@@ -147,6 +147,9 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
     env | grep -E '^(SEARCHBENCH_|QW_|INFINO_|AWS_REGION)' | sort > "$OUT/${engine}/round${round}/environment.txt"
     cd "$SB/$engine"
     if (( round == 1 )); then ./benchmark.sh --index; else ./benchmark.sh; fi
+    # The load record (load CPU, storage units) is written next to the adapter, not to
+    # SEARCHBENCH_RESULTS: keep the loading round's copy.
+    if (( round == 1 )) && [[ -d results/load ]]; then cp -r results/load "$OUT/$engine/load"; fi
 }
 
 # Leave nothing of one engine behind for the next: processes, containers, local data, page cache.

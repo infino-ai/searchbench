@@ -1,0 +1,4 @@
+{
+  "label": "infino-20261221 · m8gd.4xlarge · S3 · 1B",
+  "description": "Infino 1.2.1, the published crate, on the public bench setup: 16 vCPU ARM64 · 64 GiB RAM · S3 (us-east-1) · 1B rows · no data cache. Restart + page-cache drop before every query, cold/hot/hot tries, 60 s cap, median of 3 rounds (2026-12-21)."
+}
