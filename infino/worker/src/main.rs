@@ -44,9 +44,28 @@ const TABLE: &str = "otel_logs";
 /// Body's analyzer: it splits at every ASCII character outside [A-Za-z0-9] and lowercases, so its
 /// tokens are the bench's.
 const BODY_ANALYZER: &str = "split_by_non_alpha";
-/// The queried columns, as the corpus spells them. The table stores them lowercased: DataFusion
-/// folds unquoted identifiers to lowercase, so queries keep the corpus spelling (Body, ServiceName).
-const COLUMNS: [&str; 7] = ["Timestamp", "TraceId", "SeverityText", "SeverityNumber", "ServiceName", "Body", "ScopeName"];
+/// Every column of the corpus, as it spells them: the table keeps the whole log record, as the other
+/// engines do, though the queries read only some of them. Only the columns `IndexSpec` names are
+/// indexed; the rest (SpanId, TraceFlags, the schema URLs, ScopeVersion, the attribute maps) are
+/// stored only. The table stores the names lowercased: DataFusion folds unquoted identifiers to
+/// lowercase, so queries keep the corpus spelling (Body, ServiceName).
+const COLUMNS: [&str; 15] = [
+    "Timestamp",
+    "TraceId",
+    "SpanId",
+    "TraceFlags",
+    "SeverityText",
+    "SeverityNumber",
+    "ServiceName",
+    "Body",
+    "ResourceSchemaUrl",
+    "ResourceAttributes",
+    "ScopeSchemaUrl",
+    "ScopeName",
+    "ScopeVersion",
+    "ScopeAttributes",
+    "LogAttributes",
+];
 /// Rows per message when streaming a result to the client.
 const ROWS_PER_MESSAGE: usize = 1024;
 /// Rows per batch read from the corpus.
@@ -175,7 +194,7 @@ fn source_files() -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// The table schema: the queried columns, lowercased; full-text columns (Body and the keyword
+/// The table schema: every corpus column, lowercased; full-text columns (Body and the keyword
 /// columns) as LargeUtf8, as full-text columns must be.
 fn table_schema(source: &Schema, config: &Config) -> Result<Arc<Schema>> {
     let mut fields = Vec::new();
