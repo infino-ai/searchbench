@@ -38,7 +38,9 @@ pids)
     ;;
 slice)
     f="/sys/fs/cgroup/${1:-searchbench.slice}/cpu.stat"
+    # No such slice (an engine that runs no containers): print nothing, as for no target.
     [[ -r "$f" ]] && awk '$1=="usage_usec"{printf "%.6f\n", $2 / 1e6}' "$f"
+    exit 0
     ;;
 *) echo "unknown mode $mode" >&2; exit 2 ;;
 esac
