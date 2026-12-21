@@ -16,8 +16,10 @@ long-lived worker, the loader and the query client. `./install` builds it agains
   adapter's `./check`, which runs a `match_all` search with `size: 0` after every restart before the
   driver times the cold query. None reads table data (Infino answers the count from its manifest), as
   every engine has its metadata open and its query layer up before it serves.
-- **Timing:** the worker times `query_sql` plus formatting the result rows; not process startup
-  or the socket round trip.
+- **Timing:** client-side, as the other adapters report it (Datadog BYOC: curl's `time_total`;
+  ClickHouse: `clickhouse-client --time`): `./query` times from sending the query to the worker to
+  receiving its last result row, so execution, formatting the rows, the socket round trip and the
+  result transfer are all inside it. Process startup of `./query` itself is not.
 - **Object-store requests:** each try also reports the GETs (foreground, background and HEADs;
   hedged duplicates are not counted) and bytes it caused, from the connection's usage ledger, as a
   `SEARCHBENCH_S3=<gets>,<bytes>` tag; the driver records them as `s3[]` beside `result[]`.
