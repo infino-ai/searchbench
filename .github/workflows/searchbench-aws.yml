@@ -1,6 +1,7 @@
 # Infino vs Datadog BYOC on the published run set's machine: AWS m8gd.4xlarge, S3, us-east-1.
 #
-# By default only Infino runs: built on the box from an infino git ref (default main), it loads a
+# By default only Infino runs: the infino adapter (the published release) or infino-main (built on
+# the box from an infino git ref, default main), chosen when dispatching. It loads a
 # corpus slice or the full 1B rows with lib/benchmark.sh --index and is queried with a restart and
 # page-cache drop before every query (3 tries, 60 s cap), then ROUNDS-1 more query passes; each
 # query's per-try median across rounds is reported, as the published run sets do. It is compared
@@ -14,7 +15,7 @@
 # Results live only on the workflow run: the summary page and the run's artifacts. S3 holds the
 # indexes during the run and carries the results from the box to the runner; both are deleted.
 name: SearchBench on AWS
-run-name: SearchBench ${{ inputs.dataset }} · ${{ inputs.engines == 'both' && 'infino + datadog-byoc' || 'infino vs saved datadog-byoc' }} · infino ${{ inputs.infino_ref }} · ${{ inputs.rounds }} rounds
+run-name: SearchBench ${{ inputs.dataset }} · ${{ inputs.engines == 'both' && 'infino + datadog-byoc' || 'infino vs saved datadog-byoc' }} · ${{ inputs.infino_adapter == 'infino' && 'infino release' || format('infino-main {0}', inputs.infino_ref) }} · ${{ inputs.rounds }} rounds
 
 on:
   workflow_dispatch:
@@ -29,6 +30,11 @@ on:
         type: choice
         options: ["3", "1", "5"]
         default: "3"
+      infino_adapter:
+        description: "Infino build: infino-main (the infino ref below) or infino (the published release)"
+        type: choice
+        options: [infino-main, infino]
+        default: infino-main
       engines:
         description: Engines to run (infino compares with the saved Datadog BYOC baseline)
         type: choice
@@ -39,11 +45,11 @@ on:
         type: boolean
         default: false
       infino_ref:
-        description: infino git ref to build (branch, tag or SHA), or 'release' for the published crate infino/worker/Cargo.lock pins
+        description: infino git ref to build (branch, tag or SHA), for infino-main
         type: string
         default: main
       infino_repo:
-        description: GitHub repository the infino ref is in (owner/name), for a branch on a fork
+        description: GitHub repository the infino ref is in (owner/name), for a branch on a fork (infino-main)
         type: string
         default: infino-ai/infino
 
@@ -58,7 +64,8 @@ env:
   RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
   DATASET: ${{ inputs.dataset || 'otel_logs_1m' }}
   ROUNDS: ${{ inputs.rounds || '3' }}
-  ENGINES: ${{ inputs.engines == 'both' && 'datadog-byoc infino' || 'infino' }}
+  INFINO_ADAPTER: ${{ inputs.infino_adapter || 'infino-main' }}
+  ENGINES: ${{ inputs.engines == 'both' && format('datadog-byoc {0}', inputs.infino_adapter || 'infino-main') || inputs.infino_adapter || 'infino-main' }}
   INFINO_REF: ${{ inputs.infino_ref || 'main' }}
   INFINO_REPO: ${{ inputs.infino_repo || 'infino-ai/infino' }}
   SB_SHA: ${{ github.sha }}
@@ -125,11 +132,17 @@ jobs:
         run: |
           # Each query's per-try median across rounds, as the published run sets report; the answers
           # come from the first round's query log.
-          for e in infino datadog-byoc; do
+          for e in "$INFINO_ADAPTER" datadog-byoc; do
             ls out/$e/round*/$e.json >/dev/null 2>&1 || continue
             node .github/scripts/merge_rounds.mjs out/$e/$e.json $(ls -v out/$e/round*/$e.json)
             cp out/$e/round1/$e.results.log out/$e/$e.results.log 2>/dev/null || true
           done
+          # The report reads Infino's results under one name, whichever adapter ran.
+          if [[ "$INFINO_ADAPTER" != infino && -d "out/$INFINO_ADAPTER" ]]; then
+            mkdir -p out/infino && cp -R "out/$INFINO_ADAPTER"/. out/infino/
+            mv "out/infino/$INFINO_ADAPTER.json" out/infino/infino.json 2>/dev/null || true
+            mv "out/infino/$INFINO_ADAPTER.results.log" out/infino/infino.results.log 2>/dev/null || true
+          fi
 
       - name: Report
         id: report

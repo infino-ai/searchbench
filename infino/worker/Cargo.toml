@@ -11,8 +11,7 @@ name = "infino-searchbench"
 path = "src/main.rs"
 
 [dependencies]
-# The published crate, at the version Cargo.lock pins; ./install patches it to an infino
-# checkout when INFINO_SRC is set.
+# The published crate, at the release Cargo.lock pins.
 infino = { version = "1.2.1", features = ["metering"] }
 arrow-cast = "58"
 arrow-select = "58"
