@@ -542,7 +542,7 @@ main() {
         [[ "$SEARCHBENCH_CPU" == on ]] && slice0=$("${LIB_DIR}/cpu-usage.sh" slice "$SEARCHBENCH_CPU_SLICE")
         # ./load-cpu-usage (optional): cumulative CPU of an engine process that does the load work outside
         # containers and outside ./load's own processes (DuckDB's worker, started by ./start, runs the sort).
-        local lcu0=""; [[ "$SEARCHBENCH_CPU" == on && -x ./load-cpu-usage ]] && lcu0=$(./load-cpu-usage 2>/dev/null)
+        local lcu0="" engine_cpu=""; [[ "$SEARCHBENCH_CPU" == on && -x ./load-cpu-usage ]] && lcu0=$(./load-cpu-usage 2>/dev/null)
         if [[ "$SEARCHBENCH_CPU" == on ]]; then
             # ./load in a subshell; `times` then reports the CPU of its finished descendants (line 2)
             local tfile; tfile=$(mktemp)
@@ -561,12 +561,19 @@ main() {
             local slice1; slice1=$("${LIB_DIR}/cpu-usage.sh" slice "$SEARCHBENCH_CPU_SLICE")
             if [[ -n "$lcu0" ]]; then
                 local lcu1; lcu1=$(./load-cpu-usage 2>/dev/null)
-                [[ -n "$lcu1" ]] && proc_cpu=$(awk -v p="${proc_cpu:-0}" -v a="$lcu0" -v b="$lcu1" 'BEGIN{d = b - a; printf "%.3f", p + (d < 0 ? 0 : d)}')
+                if [[ -n "$lcu1" ]]; then
+                    engine_cpu=$(awk -v a="$lcu0" -v b="$lcu1" 'BEGIN{d = b - a; printf "%.3f", d < 0 ? 0 : d}')
+                    proc_cpu=$(awk -v p="${proc_cpu:-0}" -v d="$engine_cpu" 'BEGIN{printf "%.3f", p + d}')
+                fi
             fi
             [[ -n "$proc_cpu" ]] && LOAD_CPU_PROCS=$proc_cpu
             if [[ -n "$slice0" && -n "$slice1" ]]; then
                 LOAD_CPU_CONTAINERS=$(awk -v a="$slice0" -v b="$slice1" 'BEGIN{printf "%.3f", b - a}')
                 LOAD_CPU=$(awk -v a="$LOAD_CPU_CONTAINERS" -v b="${proc_cpu:-0}" 'BEGIN{printf "%.3f", a + b}')
+            elif [[ -n "${engine_cpu:-}" ]]; then
+                # No containers: the engine is the process ./load-cpu-usage reads (its ingest client,
+                # ./load itself, excluded as for the container engines).
+                LOAD_CPU=$engine_cpu
             else
                 warn "no cgroup ${SEARCHBENCH_CPU_SLICE}: load CPU not recorded (set the Docker daemon's cgroup-parent)"
             fi
