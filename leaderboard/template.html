@@ -60,7 +60,7 @@ h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; margin: 36px 0 
 .hero .v { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
 .hero .v b { font-weight: 700; }
 .board { margin-top: 4px; }
-.row { display: grid; grid-template-columns: 28px minmax(150px, 220px) 1fr 150px; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--grid); }
+.row { display: grid; grid-template-columns: 28px minmax(150px, 220px) 1fr 76px 110px; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--grid); }
 .row:first-child { border-top: 0; }
 .rank { color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; font-size: 14px; }
 .who { line-height: 1.25; min-width: 0; }
@@ -73,6 +73,11 @@ h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; margin: 36px 0 
 .track[data-tip] { cursor: default; }
 .val { text-align: right; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .val .ms { font-weight: 600; }
+.ans { text-align: right; font-variant-numeric: tabular-nums; font-size: 14px; }
+.ans .of { color: var(--ink-2); font-size: 12px; }
+.row.head { padding: 0 0 6px; border-top: 0; color: var(--ink-2); font-size: 12px; }
+.row.head > div { text-align: right; }
+.row.head > div:nth-child(2) { text-align: left; }
 .val .x { color: var(--ink-2); font-size: 12px; }
 .val .x.best { color: var(--good); font-weight: 600; }
 .foot { color: var(--ink-2); font-size: 12.5px; margin-top: 12px; }
@@ -106,8 +111,9 @@ td .u { color: var(--ink-2); font-size: 12px; }
 #tip .tv { font-weight: 650; font-variant-numeric: tabular-nums; }
 #tip .tl { color: var(--ink-2); }
 @media (max-width: 640px) {
-  .row { grid-template-columns: 22px 1fr 96px; }
-  .row .track { grid-column: 2 / 4; grid-row: 2; }
+  .row { grid-template-columns: 22px 1fr 64px 92px; }
+  .row .track { grid-column: 2 / 5; grid-row: 2; }
+  .row.head > div:nth-child(3) { display: none; }
   h1 { font-size: 24px; }
 }
 </style>
@@ -167,6 +173,9 @@ td .u { color: var(--ink-2); font-size: 12px; }
   const secs = s => s >= 3600 ? (s / 3600).toFixed(1) + ' h' : s >= 60 ? Math.round(s / 60) + ' min' : s.toFixed(0) + ' s';
 
   const E = DATA.engines;
+  const totalQ = Object.keys(DATA.tasks).length;
+  // A query counts as answered when its first run finished within the engine's timeout cap.
+  const answered = e => Object.values(e.queries).filter(q => typeof q.cold === 'number' && q.cold < (e.cap || 60)).length;
   const ranked = E.filter(e => e.ranked);
   const baseline = ranked.find(e => /^Datadog BYOC/.test(e.name)) || null;
   const baseName = baseline ? baseline.name.replace(/\s+[\d.]+$/, '') : '';
@@ -188,7 +197,7 @@ td .u { color: var(--ink-2); font-size: 12px; }
   };
 
   // Lede: the protocol in one sentence.
-  $('#lede').textContent = `${common.length} search and analytics queries over ${DATA.dataset}. ` +
+  $('#lede').textContent = `${Object.keys(DATA.tasks).length} search and analytics queries over ${DATA.dataset}, ranked on the ${common.length} that every engine answers. ` +
     'Each engine on its own 16-core AWS machine (m8gd.4xlarge, us-east-1), index and data in S3, ' +
     'restarted with every cache cleared before each query. Shorter time wins.';
 
@@ -212,6 +221,9 @@ td .u { color: var(--ink-2); font-size: 12px; }
     const maxT = Math.max(...rows.map(r => r.t));
     const board = $('#board');
     board.replaceChildren();
+    const head = el('div', 'row head');
+    head.append(el('div'), el('div', null, 'Engine'), el('div'), el('div', null, 'Answers'), el('div', null, 'Typical query'));
+    board.append(head);
     [...live, ...off].forEach((r, i) => {
       const row = el('div', 'row' + (r.ok ? '' : ' off'));
       row.setAttribute('role', 'listitem');
@@ -225,6 +237,10 @@ td .u { color: var(--ink-2); font-size: 12px; }
       track.append(fill);
       hoverable(track, [[ms(r.t), 'typical query'], [rel(r.t / baseT), r.ok ? relWords(r.t / baseT, baseName) : 'not ranked: local cache'], [String(common.length), 'queries']]);
       row.append(track);
+      const ans = el('div', 'ans'), n = answered(r.e);
+      ans.append(String(n), el('span', 'of', ` / ${totalQ}`));
+      hoverable(ans, [[`${n} of ${totalQ}`, 'queries answered'], [n === totalQ ? 'every query' : `${totalQ - n} unsupported or failed`, '']]);
+      row.append(ans);
       const val = el('div', 'val');
       val.append(el('div', 'ms', ms(r.t)), el('div', 'x' + (r.ok && i === 0 ? ' best' : ''), r.ok ? rel(r.t / baseT) : 'local cache'));
       row.append(val);
@@ -236,7 +252,7 @@ td .u { color: var(--ink-2); font-size: 12px; }
     v.append(el('b', null, w.e.name), ` answers in ${ms(w.t)}`);
     if (s) v.append(`, ${(s.t / w.t).toFixed(1)}× faster than ${s.e.name} (${ms(s.t)}).`);
     const unranked = E.filter(e => !e.ranked);
-    $('#board-foot').textContent = 'Bar length is time: a shorter bar is faster.' + (baseline ? ` ×1.00 = ${baseName}; below 1 is faster.` : '') + ' Typical query = geometric mean of the ' +
+    $('#board-foot').textContent = `Answers: how many of the ${totalQ} benchmark queries the engine runs. ` + 'Bar length is time: a shorter bar is faster.' + (baseline ? ` ×1.00 = ${baseName}; below 1 is faster.` : '') + ' Typical query = geometric mean of the ' +
       `${common.length} queries every ranked engine answers.` +
       (unranked.length ? ' Not ranked: ' + unranked.map(e => `${e.name} (ran with a ${e.cap} s timeout, 10× the others')`).join(', ') + '.' : '');
 
