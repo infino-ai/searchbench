@@ -1,0 +1,7 @@
+instance_type=m8gd.4xlarge
+searchbench=d36deaff375f4717d601a4901c84d8eb61bf53e6
+engines=infino
+CPU(s):                                  16
+Model name:                              Neoverse-V2
+               total        used        free      shared  buff/cache   available
+Mem:              61           1          57           0           3          60

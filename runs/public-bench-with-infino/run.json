@@ -1,0 +1,8 @@
+{
+  "label": "public bench + Infino 1.2.1 · m8gd.4xlarge · S3 · 1B",
+  "description": "The public bench's S3 columns (hippo-20261105) with Infino added: 16 vCPU ARM64 · 64 GiB RAM · S3 (us-east-1) · 1B rows · data caches off. Each engine ran on its own m8gd.4xlarge with the same protocol: restart + page-cache drop before every query, cold/hot/hot tries, 60 s cap, median of 3 rounds (DuckDB one run, Loki one run at a 600 s cap). OpenSearch's hot tries read its local file cache, so compare cold.",
+  "compose": [
+    "hippo-20261105",
+    "infino-20261221"
+  ]
+}
