@@ -81,14 +81,16 @@ h2 { font-size: 19px; margin: 40px 0 6px; letter-spacing: -0.01em; font-weight: 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .mini h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .mini .meta { color: var(--ink-2); font-size: 12.5px; margin: 2px 0 10px; }
-.mrow { display: grid; grid-template-columns: 112px 1fr 64px; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; }
+.mrow { display: grid; grid-template-columns: 92px 1fr 62px 46px; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; }
 .mrow .mn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mrow .track { height: 14px; }
 .mrow .fill { top: 1px; height: 12px; }
-.mrow .mv { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.mrow .mv, .mrow .mx { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.mrow .mx { font-size: 12px; }
 .mrow.first .mv { color: var(--ink); font-weight: 600; }
+.mrow.first .mx { color: var(--good); font-weight: 600; }
 .mrow.off .fill { background: repeating-linear-gradient(135deg, var(--muted-bar) 0 3px, transparent 3px 6px); }
-.mrow.off .mn, .mrow.off .mv { color: var(--ink-2); font-weight: 400; }
+.mrow.off .mn, .mrow.off .mv, .mrow.off .mx { color: var(--ink-2); font-weight: 400; }
 .tablewrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 th, td { padding: 9px 10px; text-align: right; border-top: 1px solid var(--grid); white-space: nowrap; }
@@ -157,13 +159,17 @@ td .u { color: var(--ink-2); font-size: 12px; }
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const gm = xs => Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length);
   const ms = s => { const v = s * 1000; return v >= 10000 ? (v / 1000).toFixed(1) + ' s' : Math.round(v).toLocaleString('en-US') + ' ms'; };
-  const times = r => r < 1.005 ? 'fastest' : (r < 10 ? r.toFixed(1) : Math.round(r)) + '× slower';
+  // Times relative to the baseline column (×1.00); below 1 is faster than it.
+  const rel = r => '×' + (r < 10 ? r.toFixed(2) : r < 100 ? r.toFixed(1) : Math.round(r));
+  const relWords = (r, base) => Math.abs(r - 1) < 0.005 ? 'the baseline' : r < 1 ? `${(1 / r).toFixed(1)}× faster than ${base}` : `${r < 10 ? r.toFixed(1) : Math.round(r)}× slower than ${base}`;
   const bytes = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
   const compact = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : Math.round(n).toLocaleString('en-US');
   const secs = s => s >= 3600 ? (s / 3600).toFixed(1) + ' h' : s >= 60 ? Math.round(s / 60) + ' min' : s.toFixed(0) + ' s';
 
   const E = DATA.engines;
   const ranked = E.filter(e => e.ranked);
+  const baseline = ranked.find(e => /^Datadog BYOC/.test(e.name)) || null;
+  const baseName = baseline ? baseline.name.replace(/\s+[\d.]+$/, '') : '';
   const common = DATA.common;
   const tip = $('#tip');
   const showTip = (ev, lines) => {
@@ -202,6 +208,8 @@ td .u { color: var(--ink-2); font-size: 12px; }
     const live = rows.filter(r => r.ok).sort((a, b) => a.t - b.t);
     const off = rows.filter(r => !r.ok);
     const best = live[0].t;
+    const baseT = baseline && comparable(baseline, mode) ? typical(baseline, common, mode) : best;
+    const maxT = Math.max(...rows.map(r => r.t));
     const board = $('#board');
     board.replaceChildren();
     [...live, ...off].forEach((r, i) => {
@@ -213,12 +221,12 @@ td .u { color: var(--ink-2); font-size: 12px; }
       row.append(who);
       const track = el('div', 'track');
       const fill = el('div', 'fill');
-      fill.style.width = (100 * best / r.t).toFixed(2) + '%';
+      fill.style.width = (100 * r.t / maxT).toFixed(2) + '%';
       track.append(fill);
-      hoverable(track, [[ms(r.t), 'typical query'], [r.ok ? times(r.t / best) : 'not ranked', ''], [String(common.length), 'queries']]);
+      hoverable(track, [[ms(r.t), 'typical query'], [rel(r.t / baseT), r.ok ? relWords(r.t / baseT, baseName) : 'not ranked: local cache'], [String(common.length), 'queries']]);
       row.append(track);
       const val = el('div', 'val');
-      val.append(el('div', 'ms', ms(r.t)), el('div', 'x' + (r.ok && i === 0 ? ' best' : ''), r.ok ? times(r.t / best) : 'local cache'));
+      val.append(el('div', 'ms', ms(r.t)), el('div', 'x' + (r.ok && i === 0 ? ' best' : ''), r.ok ? rel(r.t / baseT) : 'local cache'));
       row.append(val);
       board.append(row);
     });
@@ -228,7 +236,7 @@ td .u { color: var(--ink-2); font-size: 12px; }
     v.append(el('b', null, w.e.name), ` answers in ${ms(w.t)}`);
     if (s) v.append(`, ${(s.t / w.t).toFixed(1)}× faster than ${s.e.name} (${ms(s.t)}).`);
     const unranked = E.filter(e => !e.ranked);
-    $('#board-foot').textContent = 'Bar length is speed: the fastest engine fills the row. Typical query = geometric mean of the ' +
+    $('#board-foot').textContent = 'Bar length is time: a shorter bar is faster.' + (baseline ? ` ×1.00 = ${baseName}; below 1 is faster.` : '') + ' Typical query = geometric mean of the ' +
       `${common.length} queries every ranked engine answers.` +
       (unranked.length ? ' Not ranked: ' + unranked.map(e => `${e.name} (ran with a ${e.cap} s timeout, 10× the others')`).join(', ') + '.' : '');
 
@@ -252,6 +260,8 @@ td .u { color: var(--ink-2); font-size: 12px; }
       const vals = cols.map(e => ({ e, t: typical(e, ids, mode), ok: comparable(e, mode) }));
       const okv = vals.filter(x => x.ok).sort((a, b) => a.t - b.t);
       const bestc = okv[0].t;
+      const basec = baseline && cols.includes(baseline) && comparable(baseline, mode) ? typical(baseline, ids, mode) : null;
+      const maxc = Math.max(...vals.map(x => x.t));
       const card = el('div', 'card mini');
       card.append(el('h3', null, c.title));
       card.append(el('div', 'meta', `${c.note} · ${ids.length} quer${ids.length === 1 ? 'y' : 'ies'}` + (missing.length ? ` · not supported by ${missing.join(', ')}` : '')));
@@ -259,10 +269,10 @@ td .u { color: var(--ink-2); font-size: 12px; }
         const r = el('div', 'mrow' + (x.ok && i === 0 ? ' first' : '') + (x.ok ? '' : ' off'));
         r.append(el('div', 'mn', x.e.name.replace(/\s+[\d.]+$/, '')));
         const tr = el('div', 'track'), f = el('div', 'fill');
-        f.style.width = (100 * bestc / x.t).toFixed(2) + '%';
+        f.style.width = (100 * x.t / maxc).toFixed(2) + '%';
         tr.append(f);
-        hoverable(tr, [[ms(x.t), x.e.name], [x.ok ? times(x.t / bestc) : 'local cache, not ranked', '']]);
-        r.append(tr, el('div', 'mv', ms(x.t)));
+        hoverable(tr, [[ms(x.t), x.e.name], basec ? [rel(x.t / basec), x.ok ? relWords(x.t / basec, baseName) : 'local cache, not ranked'] : [x.ok ? '' : 'local cache, not ranked', '']]);
+        r.append(tr, el('div', 'mv', ms(x.t)), el('div', 'mx', basec ? rel(x.t / basec) : ''));
         card.append(r);
       });
       box.append(card);
