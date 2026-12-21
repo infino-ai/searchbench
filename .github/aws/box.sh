@@ -83,7 +83,13 @@ python3 -m venv /opt/sbvenv
 } > "$OUT/machine.txt"
 
 # Builds happen before any engine runs, so no build overlaps a timed load or query.
-if [[ " $ENGINES " == *" infino "* ]]; then
+if [[ " $ENGINES " == *" infino "* && "$INFINO_REF" == release ]]; then
+    stage "build infino: the published crate"
+    mkdir -p "$OUT/infino"
+    # The Rust adapter, built against the crates.io release its Cargo.lock pins.
+    (cd "$SB/infino" && ./install)
+    cp "$SB/infino/worker/target/infino-build.txt" "$OUT/infino/infino-commit.txt"
+elif [[ " $ENGINES " == *" infino "* ]]; then
     stage "build infino ${INFINO_REPO}@${INFINO_REF}"
     git clone -q "https://github.com/${INFINO_REPO}.git" /mnt/local/infino-src
     git -C /mnt/local/infino-src checkout -q "$INFINO_REF"
@@ -110,8 +116,9 @@ run_engine() {   # $1 engine, $2 round; runs in a subshell so its settings stay 
     export SEARCHBENCH_RESTART=yes SEARCHBENCH_TRIES=3 SEARCHBENCH_QUERY_TIMEOUT=60 SEARCHBENCH_COLD_TIMEOUT=60
     case "$engine" in
         infino)
-            # lib/benchmark.sh --index runs ./install again: build against the same checkout.
-            export INFINO_SRC=/mnt/local/infino-src
+            # lib/benchmark.sh --index runs ./install again: build against the same checkout
+            # (none for the published crate).
+            [[ -d /mnt/local/infino-src ]] && export INFINO_SRC=/mnt/local/infino-src
             export INFINO_URI="${INDEX_ROOT}/infino/db"
             ;;
         datadog-byoc)

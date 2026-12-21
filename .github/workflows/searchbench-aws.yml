@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       infino_ref:
-        description: infino git ref to build (branch, tag or SHA)
+        description: infino git ref to build (branch, tag or SHA), or 'release' for the published crate infino/worker/Cargo.lock pins
         type: string
         default: main
       infino_repo:

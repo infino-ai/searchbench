@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the adapter binary (worker/) against infino. INFINO_SRC: an infino checkout to build
-# against, e.g. a clone at the ref to bench; unset, the infino commit pinned in worker/Cargo.lock.
+# against, e.g. a clone at the ref to bench; unset, the published crate version pinned in
+# worker/Cargo.lock.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 command -v cargo >/dev/null || { echo "cargo not on PATH (https://rustup.rs)" >&2; exit 1; }
@@ -12,13 +13,13 @@ if [[ -n "${INFINO_SRC:-}" ]]; then
     # Patching infino to a path rewrites Cargo.lock; keep the committed one as it is.
     mkdir -p target && cp Cargo.lock target/Cargo.lock.pinned
     trap 'cp target/Cargo.lock.pinned Cargo.lock' EXIT
-    patch="patch.'https://github.com/infino-ai/infino'.infino.path='${src}'"
+    patch="patch.crates-io.infino.path='${src}'"
     # Cargo keeps the locked infino when the checkout's version differs from it, and builds
-    # the pinned commit with only a warning. Resolve infino to the checkout first, and stop if
-    # the lock still names the pinned commit.
+    # the pinned release with only a warning. Resolve infino to the checkout first, and stop if
+    # the lock still names the pinned release.
     cargo update --config "$patch" -p infino
     if grep -A2 '^name = "infino"$' Cargo.lock | grep -q '^source = '; then
-        echo "infino still resolves to the pinned commit, not ${src}" >&2
+        echo "infino still resolves to the pinned release, not ${src}" >&2
         exit 1
     fi
     version="$(grep -A1 '^name = "infino"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
@@ -27,7 +28,7 @@ if [[ -n "${INFINO_SRC:-}" ]]; then
     build="$(git -C "$src" describe --tags --always 2>/dev/null || echo local) $(git -C "$src" rev-parse --short=10 HEAD 2>/dev/null)"
 else
     cargo build --release --locked
-    build="main $(grep -A2 'name = "infino"' Cargo.lock | sed -n 's/.*#\([0-9a-f]\{10\}\).*/\1/p' | head -1)"
+    build="v$(grep -A1 '^name = "infino"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p') (crates.io)"
 fi
 echo "$build" > target/infino-build.txt
 "$HERE/run" version

@@ -3,8 +3,9 @@
 [Infino](https://github.com/infino-ai/infino) is an embedded search and analytics engine (Rust,
 Apache-2.0): full-text (BM25), vector and SQL (Apache DataFusion) over tables on local disk or
 object storage. This adapter links the `infino` crate into one Rust binary (`worker/`): the
-long-lived worker, the loader and the query client. `./install` builds it against the infino
-commit pinned in `worker/Cargo.lock`, or against an infino checkout given as `INFINO_SRC`.
+long-lived worker, the loader and the query client. `./install` builds it against the published
+`infino` crate at the version `worker/Cargo.lock` pins (1.2.1), or against an infino checkout given
+as `INFINO_SRC`.
 
 ## How it runs
 
@@ -76,7 +77,7 @@ records stay apart.
 | `INFINO_RANGE_COLUMNS` | `timestamp,severitynumber` | columns given a range index |
 | `INFINO_APPEND_ROWS` | 4000000 | rows per append during load |
 | `INFINO_TARGET_SUPERFILE_MB` | engine default | optimize's target file size |
-| `INFINO_SRC` | unset | infino checkout `./install` builds against; unset, the commit in `worker/Cargo.lock` |
+| `INFINO_SRC` | unset | infino checkout `./install` builds against; unset, the crates.io release in `worker/Cargo.lock` |
 
 ## CI comparison with Datadog BYOC
 
@@ -85,7 +86,7 @@ AWS m8gd.4xlarge (us-east-1), corpus on the local NVMe disk, index on S3, a rest
 drop before every query. After the load, 3 query rounds (the `rounds` input) run, and each query's
 per-try median across rounds is reported, as the published run sets do. It runs only when
 dispatched by hand (Actions → SearchBench on AWS → Run workflow), with a dataset (`otel_logs_1m`,
-`10m`, `100m` or `1b`) and an infino git ref to build (default `main`).
+`10m`, `100m` or `1b`) and an infino git ref to build (default `main`), or `release` for the published crate the lock pins.
 
 By default only Infino runs, compared with the saved Datadog BYOC baseline for the dataset
 ([`baselines/`](../baselines/README.md); at 1B the published column). With `engines=both`,

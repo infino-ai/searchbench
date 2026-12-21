@@ -11,8 +11,9 @@ name = "infino-searchbench"
 path = "src/main.rs"
 
 [dependencies]
-# Built from an infino checkout: ./install patches this to INFINO_SRC when it is set.
-infino = { git = "https://github.com/infino-ai/infino", branch = "main", features = ["metering"] }
+# The published crate, at the version Cargo.lock pins; ./install patches it to an infino
+# checkout when INFINO_SRC is set.
+infino = { version = "1.2.1", features = ["metering"] }
 arrow-cast = "58"
 arrow-select = "58"
 parquet = { version = "58", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "brotli"] }
