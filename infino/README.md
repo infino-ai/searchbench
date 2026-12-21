@@ -16,8 +16,10 @@ long-lived worker, the loader and the query client. `./install` builds it agains
   adapter's `./check`, which runs a `match_all` search with `size: 0` after every restart before the
   driver times the cold query. None reads table data (Infino answers the count from its manifest), as
   every engine has its metadata open and its query layer up before it serves.
-- **Timing:** the worker times `query_sql` plus formatting the result rows; not process startup
-  or the socket round trip.
+- **Timing:** client-side, as the other adapters report it (Datadog BYOC: curl's `time_total`;
+  ClickHouse: `clickhouse-client --time`): `./query` times from sending the query to the worker to
+  receiving its last result row, so execution, formatting the rows, the socket round trip and the
+  result transfer are all inside it. Process startup of `./query` itself is not.
 - **Object-store requests:** each try also reports the GETs (foreground, background and HEADs;
   hedged duplicates are not counted) and bytes it caused, from the connection's usage ledger, as a
   `SEARCHBENCH_S3=<gets>,<bytes>` tag; the driver records them as `s3[]` beside `result[]`.
@@ -25,11 +27,11 @@ long-lived worker, the loader and the query client. `./install` builds it agains
   (`s3://bucket/prefix`, credentials from the usual AWS environment). With no `INFINO_CACHE_DIR`
   the engine reads object storage directly and caches no data on disk, so every try reads the
   store. With one, the cache is emptied on every `./start` (set `INFINO_KEEP_CACHE=yes` to keep it).
-- **Load:** the seven columns the queries read (Timestamp, TraceId, SeverityText, SeverityNumber,
-  ServiceName, Body, ScopeName); the three map-typed attribute columns are not loaded. The table
-  indexes what Datadog BYOC's `index_config.json` does: Body full-text with positions (phrases);
+- **Load:** all fifteen columns of the corpus, so the table keeps the whole log record as the other
+  engines do. The table indexes what Datadog BYOC's `index_config.json` does: Body full-text with positions (phrases);
   ServiceName, SeverityText and ScopeName as exact values (the `keyword` analyzer: filters and group
-  keys); Timestamp and SeverityNumber with a range index (windows, `>=`, `ORDER BY Timestamp`). Rows are appended in source order,
+  keys); Timestamp and SeverityNumber with a range index (windows, `>=`, `ORDER BY Timestamp`). The other eight
+  columns are stored, not indexed, as Datadog BYOC stores the fields its config does not index. Rows are appended in source order,
   `INFINO_APPEND_ROWS` (4M) per append, then the table is optimized (merged); `load_time` includes
   both. `./watch-load` follows progress.
 - **Tokens:** the bench's tokens are the maximal ASCII alphanumeric runs of the lowercased Body.

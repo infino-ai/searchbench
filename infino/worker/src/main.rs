@@ -44,9 +44,28 @@ const TABLE: &str = "otel_logs";
 /// Body's analyzer: it splits at every ASCII character outside [A-Za-z0-9] and lowercases, so its
 /// tokens are the bench's.
 const BODY_ANALYZER: &str = "split_by_non_alpha";
-/// The queried columns, as the corpus spells them. The table stores them lowercased: DataFusion
-/// folds unquoted identifiers to lowercase, so queries keep the corpus spelling (Body, ServiceName).
-const COLUMNS: [&str; 7] = ["Timestamp", "TraceId", "SeverityText", "SeverityNumber", "ServiceName", "Body", "ScopeName"];
+/// Every column of the corpus, as it spells them: the table keeps the whole log record, as the other
+/// engines do, though the queries read only some of them. Only the columns `IndexSpec` names are
+/// indexed; the rest (SpanId, TraceFlags, the schema URLs, ScopeVersion, the attribute maps) are
+/// stored only. The table stores the names lowercased: DataFusion folds unquoted identifiers to
+/// lowercase, so queries keep the corpus spelling (Body, ServiceName).
+const COLUMNS: [&str; 15] = [
+    "Timestamp",
+    "TraceId",
+    "SpanId",
+    "TraceFlags",
+    "SeverityText",
+    "SeverityNumber",
+    "ServiceName",
+    "Body",
+    "ResourceSchemaUrl",
+    "ResourceAttributes",
+    "ScopeSchemaUrl",
+    "ScopeName",
+    "ScopeVersion",
+    "ScopeAttributes",
+    "LogAttributes",
+];
 /// Rows per message when streaming a result to the client.
 const ROWS_PER_MESSAGE: usize = 1024;
 /// Rows per batch read from the corpus.
@@ -175,7 +194,7 @@ fn source_files() -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// The table schema: the queried columns, lowercased; full-text columns (Body and the keyword
+/// The table schema: every corpus column, lowercased; full-text columns (Body and the keyword
 /// columns) as LargeUtf8, as full-text columns must be.
 fn table_schema(source: &Schema, config: &Config) -> Result<Arc<Schema>> {
     let mut fields = Vec::new();
@@ -362,7 +381,8 @@ fn handle(worker: &Worker, mut stream: UnixStream) -> Result<()> {
             let sql = req.sql.unwrap_or_default();
             let meter = conn.usage_meter();
             let before = meter.snapshot();
-            // Execution and formatting the rows; not process startup or IPC.
+            // The engine's own time (execution and formatting the rows), for the worker's record;
+            // the time the bench reports is the client's, around the whole request.
             let start = Instant::now();
             let rows = format_rows(&conn.query_sql(&sql)?)?;
             let elapsed = start.elapsed().as_secs_f64();
@@ -416,8 +436,13 @@ fn serve() -> Result<()> {
 }
 
 /// Send one request; call `on` for every reply line. Fails on an error reply.
-fn rpc(command: &str, config: Option<&Config>, sql: Option<&str>, timeout: Option<Duration>, mut on: impl FnMut(Value) -> Result<()>) -> Result<()> {
-    let mut stream = UnixStream::connect(state_dir()?.join("worker.sock"))?;
+fn rpc(command: &str, config: Option<&Config>, sql: Option<&str>, timeout: Option<Duration>, on: impl FnMut(Value) -> Result<()>) -> Result<()> {
+    rpc_at(&state_dir()?.join("worker.sock"), command, config, sql, timeout, on)
+}
+
+/// `rpc` to a socket path resolved beforehand (resolving it runs `id -u`, kept out of a timed request).
+fn rpc_at(sock: &Path, command: &str, config: Option<&Config>, sql: Option<&str>, timeout: Option<Duration>, mut on: impl FnMut(Value) -> Result<()>) -> Result<()> {
+    let mut stream = UnixStream::connect(sock)?;
     stream.set_read_timeout(timeout)?;
     send(&mut stream, &json!({"command": command, "config": config, "sql": sql}))?;
     for line in BufReader::new(stream).lines() {
@@ -566,27 +591,35 @@ fn run() -> Result<()> {
                 None
             };
             let config = configuration()?;
-            let mut finished = false;
-            let stdout = std::io::stdout();
-            let mut out = stdout.lock();
-            rpc(&command, Some(&config), sql.as_deref(), None, |v| {
-                if let Some(rows) = v.get("rows").and_then(Value::as_array) {
-                    for r in rows {
-                        writeln!(out, "{}", r.as_str().unwrap_or_default())?;
-                    }
+            let mut done: Option<(Value, f64)> = None;
+            let mut rows: Vec<String> = Vec::new();
+            // Client-side time, as the other adapters report it (curl's time_total,
+            // clickhouse-client --time): from sending the query to receiving its last row, socket
+            // round trip and result transfer included. Rows are written to stdout after the clock
+            // stops, as curl's time excludes what its caller does with the response.
+            let sock = state_dir()?.join("worker.sock");
+            let start = Instant::now();
+            rpc_at(&sock, &command, Some(&config), sql.as_deref(), None, |v| {
+                if let Some(batch) = v.get("rows").and_then(Value::as_array) {
+                    rows.extend(batch.iter().map(|r| r.as_str().unwrap_or_default().to_string()));
                 } else {
-                    finished = true;
-                    if let Some(e) = v.get("elapsed").and_then(Value::as_f64) {
-                        out.flush()?;
-                        eprintln!("SEARCHBENCH_ROWS={}", v["row_count"]);
-                        eprintln!("SEARCHBENCH_S3={},{}", v["gets"], v["bytes"]);
-                        eprintln!("{e:.9}");
-                    }
+                    done = Some((v.clone(), start.elapsed().as_secs_f64()));
                 }
                 Ok(())
             })?;
-            if !finished {
+            let Some((v, elapsed)) = done else {
                 return err("worker disconnected before completing the request");
+            };
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            for r in &rows {
+                writeln!(out, "{r}")?;
+            }
+            out.flush()?;
+            if v.get("elapsed").is_some() {
+                eprintln!("SEARCHBENCH_ROWS={}", v["row_count"]);
+                eprintln!("SEARCHBENCH_S3={},{}", v["gets"], v["bytes"]);
+                eprintln!("{elapsed:.9}");
             }
             Ok(())
         }
